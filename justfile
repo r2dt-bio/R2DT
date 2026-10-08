@@ -80,6 +80,28 @@ test-all:
 test TEST:
     docker run {{ platform_arg }} --rm -it -v ./:/rna/r2dt/ {{ image }} bash -c "./r2dt.py test Test{{ TEST }}"
 
+# Run the layout3d tests (utils/layout3d) in docker
+test-layout3d tag=default_tag:
+    docker run {{ platform_arg }} --rm -v ./:/rna/r2dt/ {{ image }}:{{ tag }} python3 -m unittest -v tests.test_layout3d
+
+# Mirrors the Docker image: its Python (3.11), requirements.txt, and FR3D at
+# the commit the Dockerfile pins. Needs uv (https://docs.astral.sh/uv/).
+# Host virtualenv (.venv-layout3d) for layout3d work outside Docker
+layout3d-venv venv=".venv-layout3d":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    commit="$(sed -n 's/^ARG FR3D_COMMIT=//p' Dockerfile)"
+    uv venv --allow-existing --python 3.11 {{ venv }}
+    uv pip install --python {{ venv }}/bin/python -r requirements.txt
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    curl -fsSL "https://github.com/BGSU-RNA/fr3d-python/archive/${commit}.tar.gz" | tar xz -C "$tmp"
+    # same fix as the Dockerfile: the fr3d/modified subpackage lacks __init__.py
+    touch "$tmp/fr3d-python-${commit}/fr3d/modified/__init__.py"
+    uv pip install --python {{ venv }}/bin/python "$tmp/fr3d-python-${commit}"
+    {{ venv }}/bin/python -c "import fr3d.cif.reader, gemmi, matplotlib, scipy"
+    echo "✓ {{ venv }} ready: {{ venv }}/bin/python -m utils.layout3d --help"
+
 # Build R2DT Docker image
 build base_version="" tag=default_tag:
     #!/usr/bin/env bash

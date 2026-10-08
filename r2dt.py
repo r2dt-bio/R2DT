@@ -42,6 +42,7 @@ from utils import rnapuzzler, shared
 from utils import stockholm as stockholm_utils
 from utils import viewer_export, viewer_html
 from utils import workstation as workstation_mod
+from utils.layout3d import cli as layout3d_cli
 from utils.rnartist import RnaArtist
 from utils.runner import runner
 from utils.scale_template import scale_coordinates
@@ -3188,6 +3189,9 @@ def workstation(workspace, port, bind, docker_image):
         docker_image=docker_image,
     )
 
+
+# 3D-anchored layouts (utils/layout3d/cli.py; also `python -m utils.layout3d`).
+cli.add_command(layout3d_cli.layout3d)
 
 # The multichain/compare helpers re-run the 2D layout via
 # ctx.invoke(templatefree, ...); hand them the command object here to

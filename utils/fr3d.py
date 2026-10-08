@@ -138,6 +138,8 @@ def run_fr3d(
         structure_file: Path to the structure file (.cif or .pdb, optionally .gz).
         output_dir: Directory to write output files.
         category: Interaction category to annotate (default: "basepair").
+            Several categories are comma-separated (e.g. "basepair,stacking");
+            each writes its own {pdb_id}_{category}.txt.
         quiet: If True, suppress FR3D progress output.
 
     Returns:
@@ -180,14 +182,16 @@ def run_fr3d(
                 if result.stderr:
                     print(result.stderr, file=sys.stderr)
 
-            # FR3D creates output file named {stem}_basepair.txt
+            # FR3D creates output files named {stem}_{category}.txt
             output_file = output_path / f"{decompressed_path.stem}_basepair.txt"
             if output_file.exists():
                 # Rename to use original pdb_id if different
                 if decompressed_path.stem != pdb_id:
-                    final_output = output_path / f"{pdb_id}_basepair.txt"
-                    output_file.rename(final_output)
-                    return str(final_output)
+                    for name in category.split(","):
+                        written = output_path / f"{decompressed_path.stem}_{name}.txt"
+                        if written.exists():
+                            written.rename(output_path / f"{pdb_id}_{name}.txt")
+                    return str(output_path / f"{pdb_id}_basepair.txt")
                 return str(output_file)
             return None
 
