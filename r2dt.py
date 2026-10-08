@@ -2786,7 +2786,6 @@ def pdb(
             chain_id=chain,
             include_pseudoknots=pseudoknots,
             quiet=quiet,
-            stacking=layout3d,
         )
 
         # If FR3D returned a sequence but no base pairs (crash/failure),
@@ -2947,13 +2946,29 @@ def pdb(
 
     # --- 3D-informed layout: same chain, same FR3D annotation ---
     layout3d_json = None
+    source = (
+        pdb_pipeline.template_source(results_folder, structure_id)
+        if matched_template
+        else None
+    )
     if layout3d and use_basepairs == "rnaview":
         if not quiet:
             rprint(
                 "[yellow]3D-informed layout skipped: it needs FR3D base pairs "
                 "(--basepairs fr3d or cif)[/yellow]"
             )
+    elif layout3d and source in viewer_layouts.RRNA_TEMPLATE_SOURCES:
+        if not quiet:
+            rprint(
+                f"[yellow]3D-informed layout skipped: drawn on an rRNA "
+                f"template ({source})[/yellow]"
+            )
     elif layout3d and (chain or used_chain):
+        if use_basepairs == "fr3d":
+            # Base stacking, annotated only now that the layout will be drawn.
+            fr3d_utils.run_fr3d(
+                str(file_path), str(extraction_dir), category="stacking", quiet=True
+            )
         layout = viewer_layouts.run_layout3d(
             file_path,
             extraction_dir / f"{structure_id}_basepair.txt",

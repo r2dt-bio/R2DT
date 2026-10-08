@@ -1400,6 +1400,29 @@ class TestViewerLayouts(unittest.TestCase):
             (folder / "manifest.json").write_text("{}")
             self.assertIsNone(upgrade_viewers._layouts(folder))
 
+    def test_rrna_templates_get_no_3d_layout(self):
+        """The template's library is read from metadata.tsv; CRW and RiboVision are rRNA."""
+        from utils import pdb_pipeline, viewer_layouts
+
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp)
+            self.assertIsNone(pdb_pipeline.template_source(results, "1J5E"))
+            tsv = results / "results" / "tsv"
+            tsv.mkdir(parents=True)
+            (tsv / "metadata.tsv").write_text(
+                "1EHZ\tE_Phe\tGtRNAdb\n1J5E\tTT_SSU_3D\tRiboVision\n"
+            )
+            sources = [
+                pdb_pipeline.template_source(results, name)
+                for name in ("1J5E", "1EHZ", "9XYZ")
+            ]
+        self.assertEqual(sources, ["RiboVision", "GtRNAdb", None])
+        self.assertIn("RiboVision", viewer_layouts.RRNA_TEMPLATE_SOURCES)
+        self.assertIn("CRW", viewer_layouts.RRNA_TEMPLATE_SOURCES)
+        self.assertNotIn("GtRNAdb", viewer_layouts.RRNA_TEMPLATE_SOURCES)
+        self.assertNotIn("Rfam", viewer_layouts.RRNA_TEMPLATE_SOURCES)
+        self.assertNotIn(None, viewer_layouts.RRNA_TEMPLATE_SOURCES)
+
     def test_workstation_layout3d_option(self):
         """The 3D-informed layout is on unless switched off, and is part of the job hash."""
         import hashlib

@@ -106,7 +106,7 @@ The `pdb` command creates the following in the output folder:
 - `results/` - Standard R2DT output (SVG, JSON, thumbnails, etc.)
 - `layout3d/` - The same chain as a [3D-informed layout](./layout3d.md): `<PDB-ID>.svg`, a thumbnail and the coordinates as JSON
 
-The 3D-informed layout is drawn by default, from the same FR3D annotation (FR3D also annotates base stacking for it). It is skipped, with a note, for RNAs above 4,000 nt, for layouts that take longer than two minutes and with `--basepairs rnaview`; the R2DT diagram is not affected. Use `--no-layout3d` to turn it off.
+The 3D-informed layout is drawn by default, from the same FR3D annotation (FR3D also annotates base stacking for it). It is skipped, with a note, for an RNA drawn on an rRNA template (CRW or RiboVision), for RNAs above 4,000 nt, for layouts that take longer than two minutes and with `--basepairs rnaview`; the R2DT diagram is not affected. Use `--no-layout3d` to turn it off.
 
 ## Examples
 

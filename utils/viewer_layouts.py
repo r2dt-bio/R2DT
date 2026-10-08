@@ -28,6 +28,10 @@ LAYOUT3D_ID = "3d"
 LAYOUT3D_LABEL = "3D-informed"
 # Above this size the layout is too slow and too busy to be useful.
 LAYOUT3D_MAX_NT = 4000
+# Sources of rRNA templates, as ``draw`` names them in metadata.tsv. An RNA
+# drawn on one of them gets no 3D-informed layout: the template is the diagram
+# people know, and a 3D layout of an rRNA is too busy to read.
+RRNA_TEMPLATE_SOURCES = ("CRW", "RiboVision")
 LAYOUT3D_TIMEOUT = 120  # seconds
 # One layout3d unit is one backbone step; R2DT diagrams use ~25 px per step.
 UNIT_PX = 25.0

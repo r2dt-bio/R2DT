@@ -187,18 +187,18 @@ def run_fr3d(
                 if result.stderr:
                     print(result.stderr, file=sys.stderr)
 
-            # FR3D creates output files named {stem}_{category}.txt
-            output_file = output_path / f"{decompressed_path.stem}_basepair.txt"
-            if output_file.exists():
-                # Rename to use original pdb_id if different
-                if decompressed_path.stem != pdb_id:
-                    for name in category.split(","):
-                        written = output_path / f"{decompressed_path.stem}_{name}.txt"
-                        if written.exists():
-                            written.rename(output_path / f"{pdb_id}_{name}.txt")
-                    return str(output_path / f"{pdb_id}_basepair.txt")
-                return str(output_file)
-            return None
+            # FR3D creates output files named {stem}_{category}.txt; name them
+            # after the original pdb_id when a decompressed copy was annotated.
+            if decompressed_path.stem != pdb_id:
+                for name in category.split(","):
+                    written = output_path / f"{decompressed_path.stem}_{name}.txt"
+                    if written.exists():
+                        written.rename(output_path / f"{pdb_id}_{name}.txt")
+                # FR3D also writes categories that were not asked for.
+                for stray in output_path.glob(f"{decompressed_path.stem}_*.txt"):
+                    stray.unlink()
+            output_file = output_path / f"{pdb_id}_basepair.txt"
+            return str(output_file) if output_file.exists() else None
 
         except subprocess.CalledProcessError as e:
             if not quiet:
@@ -1042,7 +1042,6 @@ def get_secondary_structure_fr3d(
     model_id: Optional[int] = None,
     include_pseudoknots: bool = False,
     quiet: bool = False,
-    stacking: bool = False,
 ) -> Tuple[Optional[str], Optional[str]]:
     """
     Extract RNA secondary structure from a 3D structure using FR3D.
@@ -1056,8 +1055,6 @@ def get_secondary_structure_fr3d(
         model_id: Optional model ID to extract. If None, uses first model.
         include_pseudoknots: If True, include pseudoknots using Aa, Bb notation.
         quiet: If True, suppress verbose output.
-        stacking: If True, also annotate base stacking ({id}_stacking.txt next
-            to the base-pair file), which the 3D-informed layout uses.
 
     Returns:
         Tuple of (sequence, dot_bracket) or (None, None) if failed.
@@ -1083,9 +1080,7 @@ def get_secondary_structure_fr3d(
         print(f"Extracted sequence: {len(sequence)} nucleotides")
 
     # Run FR3D to get basepair annotations
-    basepair_file = run_fr3d(
-        str(structure_path), output_dir, quiet=quiet, stacking=stacking
-    )
+    basepair_file = run_fr3d(str(structure_path), output_dir, quiet=quiet)
     if not basepair_file:
         if not quiet:
             print("FR3D analysis failed, returning unpaired structure")

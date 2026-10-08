@@ -373,6 +373,22 @@ def rename_templated_outputs(results_folder: Path, structure_id: str):
     return template_id
 
 
+def template_source(results_folder: Path, structure_id: str):
+    """Library the matched template came from ("CRW", "Rfam", ...), or None.
+
+    Read from the ``metadata.tsv`` that ``draw`` writes: one
+    ``id<TAB>template<TAB>source`` line per sequence.
+    """
+    metadata = Path(results_folder) / "results" / "tsv" / "metadata.tsv"
+    if not metadata.is_file():
+        return None
+    for line in metadata.read_text().splitlines():
+        fields = line.split("\t")
+        if len(fields) >= 3 and fields[0] == structure_id:
+            return fields[2].strip()
+    return None
+
+
 def extract_with_rnaview(pdb_file: str, chain_id=None, quiet=False):
     """
     Extract secondary structure using RNAView.
