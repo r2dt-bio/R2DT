@@ -20,7 +20,7 @@ For example:
 r2dt.py pdb_2d_3d 1Y26 output/
 ```
 
-The command accepts the same options as [`pdb`](./pdb.md): `--mode`, `--basepairs`, `--format`, `--chain`, `--pseudoknots/--no-pseudoknots`, `--rnapuzzler`, and `-q/--quiet`. By default the 2D viewer renders base-pair annotations computed by FR3D. You can also read pairs straight from a DNATCO/NDB-annotated mmCIF with [`--basepairs cif`](./pdb.md#choosing-a-base-pair-extractor) (no FR3D run); the viewer header credits whichever source was used.
+The command accepts the same options as [`pdb`](./pdb.md): `--mode`, `--basepairs`, `--format`, `--chain`, `--pseudoknots/--no-pseudoknots`, `--rnapuzzler`, `--layout3d/--no-layout3d`, and `-q/--quiet`. By default the 2D viewer renders base-pair annotations computed by FR3D. You can also read pairs straight from a DNATCO/NDB-annotated mmCIF with [`--basepairs cif`](./pdb.md#choosing-a-base-pair-extractor) (no FR3D run); the viewer header credits whichever source was used.
 
 ## Layout modes
 
@@ -45,6 +45,20 @@ r2dt.py pdb_2d_3d 9RJA output/ --mode templatefree
 
 The `--rnapuzzler` flag only applies to the templatefree path; in templated mode the layout comes from the matched template.
 
+## Alternative 2D layouts
+
+The 2D panel can show the same structure with more than one layout. A **Layout** selector under the panels switches between them; base pairs, the dot-bracket panel, selections and the 3D view stay the same, because a layout only moves the nucleotides.
+
+- **R2DT template (*id*)** or **Template-free** — the layout chosen by `--mode`, shown first.
+- **3D-informed** — helices placed where they sit in 3D, with coaxial stacks in line (see [3D-anchored layouts](./layout3d.md)). A backbone step that is too long to draw is shown as a dashed arrow. Residues without coordinates are placed between their neighbours and dimmed as usual.
+
+The 3D-informed layout is computed by default and left out, with a note, when it cannot be made (see [output files](./pdb.md#output-files)); `--no-layout3d` skips it. To open a page on a given layout, add `?layout=3d` to its URL.
+
+```bash
+# Viewer with the R2DT layout only
+r2dt.py pdb_2d_3d 1EHZ output/ --no-layout3d
+```
+
 ## Output layout
 
 In addition to everything the `pdb` command writes, the output folder gets a `viewer/` directory:
@@ -56,12 +70,15 @@ In addition to everything the `pdb` command writes, the output folder gets a `vi
 ├── r2dt-2d-3d-viewer.js                # R2DTViewer.create() glue (vendored in R2DT)
 ├── r2dt-2d-3d-viewer.css               # toolbar / panel chrome (vendored in R2DT)
 ├── api.json                            # nucleotide positions, sequence, seq-id maps
+├── api.3d.json                         # positions of the 3D-informed layout
 ├── fr3d.json                           # base-pair annotations
 ├── lbn.json                            # layered dot-bracket notation rows
 ├── <structure_id>.cif (or .pdb)        # local copy of the structure
 ├── pdb-rna-viewer-plugin-0.3.0.js      # 2D viewer plugin (vendored in R2DT)
 └── pdb-rna-viewer-0.3.0.css            # 2D viewer stylesheet (vendored in R2DT)
 ```
+
+`api.json` holds the default layout. Every other layout is an `api.<id>.json` next to it with only what differs — the positions (`svg_paths`, `dimensions`) and, for the 3D-informed layout, `connectors` and `backbone_breaks` — and is listed under `layouts` in `manifest.json`.
 
 `api.json` and `fr3d.json` are derived from R2DT's `*.colored.json`, `*.colored.svg`, and `*_basepair.txt` outputs and use 1-based positions aligned to the full (mask-expanded) deposited sequence, so unresolved residues are preserved.
 
@@ -98,11 +115,13 @@ Output layout adds to `viewer/`:
 ├── index.html                          # calls R2DTViewer.createCompare()
 ├── ref/                                 # reference panel's data
 │   ├── api.json
+│   ├── api.3d.json                     # 3D-informed layout of the reference
 │   ├── fr3d.json
 │   ├── lbn.json
 │   └── bp-compare.json                 # base-pair keys for the model panel's TP/FN badges
 ├── model/                               # model panel's data (same shape as ref/)
 │   ├── api.json
+│   ├── api.3d.json                     # the reference's 3D-informed layout again
 │   ├── fr3d.json
 │   ├── lbn.json
 │   ├── bp-compare.json                 # base-pair keys for the reference panel's TP/FP badges
@@ -116,6 +135,10 @@ Output layout adds to `viewer/`:
 ├── <model_id>.aligned.cif              # model superposed onto the reference
 └── … the same vendored viewer assets as above
 ```
+
+When the model has a layout of its own, `model-own/` holds the same files in the model's numbering, with the model's own 3D-informed layout in `model-own/api.3d.json`.
+
+Each 2D panel has its own **Layout** selector. The reference panel switches between **Template-free** and **3D-informed**. The model panel offers **Same as reference**, which follows whatever the reference panel shows so that equivalent residues line up, **Own layout** and **Own 3D-informed**. `?layout0=3d&layout1=own-3d` in the URL opens the page on those layouts (panel 0 is the reference). Use `--no-layout3d` to leave the 3D-informed layouts out.
 
 As with the single-structure viewer, every file is fetched via a relative URL — `index.html` itself carries no structural data, so hosting a compare page is the same "upload the folder" deal as [Embedding on your own site](#embedding-on-your-own-site), just with `ref/`/`model/` added alongside the structure files.
 
@@ -221,12 +244,15 @@ When `baseUrl` points at a hosted artifact folder, `structureId` / `chainId` / `
 | `panelWidth` | no | Width of each pane in px (default `600`) |
 | `showLbn` | no | Show layered dot-bracket panel (default `true`) |
 | `showLegend` | no | Show Leontis–Westhof legend in the base-pairs filter (default `true`) |
+| `layouts` | no | 2D layouts to switch between, `[{id, label, file}]` with `file` in the artifact folder (default: from manifest) |
+| `defaultLayout` | no | `id` of the layout shown first (default: the first one) |
 | `onReady` | no | Callback `(handle) => {}` when init completes |
 
 Handle methods:
 
 - `handle.selectResidue(label)` — highlight a 1-based sequence position in 2D and 3D
 - `handle.selectBasePair(a, b)` — highlight a base pair
+- `handle.getLayout()` / `handle.setLayout(id)` — the current 2D layout, and switching to another
 - `handle.destroy()` — tear down the viewer and clear the mount point
 
 :::{note}
@@ -281,7 +307,7 @@ R2DTViewer.createCompare({
 | Option | Required | Description |
 | --- | --- | --- |
 | `mount` | yes | CSS selector or DOM element |
-| `panels` | yes | Array of panel configs (`title`, `subtitle`, `baseUrl`, `structureId`, `chainId`, …) |
+| `panels` | yes | Array of panel configs (`title`, `subtitle`, `baseUrl`, `structureId`, `chainId`, `layouts`, …) |
 | `molstar` | no | Shared 3D pane; `panelIndex` (default `0`) selects which 2D panel links to 3D |
 | `panelHeight` | no | Height of each pane, e.g. `480` or `"50vh"` |
 | `fetchShim` | no | Route pdb-rna-viewer's EBI fetches to local `api.json` / `fr3d.json` (default `true`) |
@@ -322,7 +348,8 @@ Several `viewer/` folders can be combined into a browsable gallery with `utils/b
 - **Multi-chain pair list.** When more than one chain is present, the base-pair list is grouped into per-chain and between-chain sections; the INF bar can expand a by-chain score breakdown. **Download scores** (JSON / CSV) exports `inf-pairs.json` / `inf-pairs.csv` with the scores and the underlying pair lists.
 - **3D → 2D.** Clicking or hovering a residue in molstar highlights the matching nucleotide in the 2D diagram.
 - **Hover does nothing in 2D.** Hovering nucleotides or base pairs in the 2D diagram has no effect — only clicks drive a 3D response.
-- **Backbone path overlay.** A faint line tracing the backbone is drawn under the nucleotide letters, on by default. A "Backbone" toggle in the toolbar shows or hides it.
+- **Backbone path overlay.** A faint line tracing the backbone is drawn under the nucleotide letters, on by default. A "Backbone" toggle in the toolbar shows or hides it. In the 3D-informed layout the line stops at chain ends, and a step too long to draw is a dashed arrow.
+- **Layout selector.** Switching the 2D layout redraws the 2D panel only; the 3D view keeps its camera. The selection is cleared.
 - **Base-pair family filter.** Only families actually present in this structure are listed in the filter, and they are all enabled by default. In compare mode each panel's filter is scoped to that panel (duplicate plugin checkbox ids are not shared across panels).
 - **Layered dot-bracket notation (LBN).** Below the 2D+3D panes, a scrollable panel shows the sequence and per-family dot-bracket rows; clicks highlight the corresponding residues in 2D and 3D.
 - **Unresolved residues are dimmed.** Nucleotides missing from the 3D coordinates are shown in grey, consistent with the `pdb` command's behaviour (see [missing nucleotides in PDB structures](./pdb.md#missing-nucleotides-in-pdb-structures)).

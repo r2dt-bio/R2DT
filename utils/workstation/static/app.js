@@ -717,6 +717,7 @@
         advanced: {
           pseudoknots: $("adv-pseudoknots").checked,
           rnapuzzler: $("adv-rnapuzzler").checked,
+          layout3d: $("adv-layout3d").checked,
         },
       }),
     }).then(function (r) {

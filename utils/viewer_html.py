@@ -32,7 +32,7 @@ _MOLSTAR_CDN_CSS = (
 VIEWER_PLUGIN_FILENAME = "pdb-rna-viewer-plugin-0.3.0.js"
 VIEWER_CSS_FILENAME = "pdb-rna-viewer-0.3.0.css"
 # Bump when r2dt-2d-3d-viewer.css / r2dt-2d-3d-viewer.js change materially (cache-bust query).
-_R2DT_ASSETS_VERSION = "146"
+_R2DT_ASSETS_VERSION = "147"
 # R2DT-owned overrides (toolbar chrome, toggles, floating buttons).
 R2DT_CSS_FILENAME = "r2dt-2d-3d-viewer.css"
 # The interaction glue (``R2DTViewer.create`` API).
@@ -89,6 +89,7 @@ R2DTViewer.create({{
   chainId: {chain_id_json},
   structureUrl: {structure_url_json},
   structureFormat: {structure_format_json},
+  layouts: {layouts_json},
 }}).catch(function (err) {{
   console.error(err);
   var mount = document.getElementById('r2dt-viewer-mount');
@@ -108,6 +109,7 @@ def render(
     structure_filename: str,
     structure_format: str,
     annotation_source: Optional[str] = None,
+    layouts: Optional[List[Dict[str, Any]]] = None,
 ) -> Path:
     """Write ``index.html`` into ``out_dir`` and return its path.
 
@@ -116,6 +118,10 @@ def render(
     ``r2dt-2d-3d-viewer.js``) next to it. The viewer fetches the data via relative
     URLs so it works under any same-origin HTTP server without
     configuration.
+
+    ``layouts`` lists the 2D layouts the viewer can switch between, each
+    ``{"id", "label", "file"}`` with ``file`` next to ``index.html`` (see
+    ``utils.viewer_layouts``). The first one is shown first.
     """
     structure_url = f"./{structure_filename}"
     html = _TEMPLATE.format(
@@ -125,6 +131,7 @@ def render(
         chain_id_json=json.dumps(chain_id or ""),
         structure_url_json=json.dumps(structure_url),
         structure_format_json=json.dumps(structure_format),
+        layouts_json=json.dumps(layouts or []),
         annotation_source=annotation_source or _DEFAULT_ANNOTATION_SOURCE,
         viewer_plugin_js=VIEWER_PLUGIN_FILENAME,
         viewer_css=VIEWER_CSS_FILENAME,
@@ -151,6 +158,7 @@ def render(
         chain_id=chain_id,
         structure_filename=structure_filename,
         structure_format=structure_format,
+        layouts=layouts,
     )
     return target
 
@@ -364,6 +372,7 @@ def write_manifest(
     chain_id: Optional[str],
     structure_filename: str,
     structure_format: str,
+    layouts: Optional[List[Dict[str, Any]]] = None,
 ) -> Path:
     """Write ``manifest.json`` for ``R2DTViewer.create({ baseUrl })`` embeds."""
     manifest = {
@@ -373,6 +382,8 @@ def write_manifest(
         "structureFormat": structure_format,
         "assetsVersion": _R2DT_ASSETS_VERSION,
     }
+    if layouts:
+        manifest["layouts"] = layouts
     target = out_dir / "manifest.json"
     target.write_text(json.dumps(manifest, indent=2) + "\n")
     return target

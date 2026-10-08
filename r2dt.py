@@ -40,7 +40,7 @@ from utils import pdb_fetch, pdb_pipeline, pdb_post, r2r, rfam
 from utils import rna2djsonschema as r2djs
 from utils import rnapuzzler, shared
 from utils import stockholm as stockholm_utils
-from utils import viewer_export, viewer_html
+from utils import viewer_export, viewer_html, viewer_layouts
 from utils import workstation as workstation_mod
 from utils.layout3d import cli as layout3d_cli
 from utils.rnartist import RnaArtist
@@ -2571,6 +2571,15 @@ def generate_template(json_file, quiet):
         "several reference chains of the same total length."
     ),
 )
+@click.option(
+    "--layout3d/--no-layout3d",
+    "layout3d",
+    default=True,
+    help=(
+        "Also draw the 3D-informed layout (helices placed as in 3D) into "
+        "layout3d/; viewers offer it as an alternative 2D layout (default: on)."
+    ),
+)
 @click.option("--quiet", "-q", is_flag=True, default=False)
 @click.pass_context
 # pylint: disable=too-many-arguments,too-many-branches,too-many-statements,too-many-locals
@@ -2592,6 +2601,7 @@ def pdb(
     compare,
     model_file,
     model_chains,
+    layout3d,
     quiet,
 ):
     """
@@ -2623,7 +2633,7 @@ def pdb(
         )
         if not is_valid:
             rprint(f"[red]Error: {error_msg}[/red]")
-            return
+            return None
 
         # Derive structure ID from filename
         structure_id = file_path.stem
@@ -2645,7 +2655,7 @@ def pdb(
             )
             rprint("PDB IDs should be 4+ alphanumeric characters (e.g., 1S72)")
             rprint("File paths should end with .pdb, .cif, .pdb.gz, or .cif.gz")
-            return
+            return None
 
         if not quiet:
             rprint(shared.get_r2dt_version_header())
@@ -2685,7 +2695,7 @@ def pdb(
 
         if not file_path:
             rprint(f"[red]Error: Could not download structure {pdb_id} from RCSB[/red]")
-            return
+            return None
 
         if not quiet:
             rprint(f"Downloaded: {file_path} (format: {actual_format})")
@@ -2705,9 +2715,10 @@ def pdb(
             compare=compare or bool(model_file),
             model_file=model_file,
             model_chains=model_chains,
+            layout3d=layout3d,
             quiet=quiet,
         )
-        return
+        return None
 
     # Determine which basepairs tool to use
     if basepairs == "auto":
@@ -2718,21 +2729,21 @@ def pdb(
             "[red]Error: RNAView cannot process mmCIF files. "
             "Use --basepairs fr3d or --format pdb[/red]"
         )
-        return
+        return None
     elif basepairs == "cif":
         if actual_format != "cif":
             rprint(
                 "[red]Error: --basepairs cif needs an mmCIF input "
                 "(use --format cif or provide a .cif file)[/red]"
             )
-            return
+            return None
         if not cif_basepairs.has_annotation(file_path):
             rprint(
                 "[red]Error: this mmCIF has no base-pair annotation "
                 "(_ndb_base_pair_list / _ndb_base_pair_annotation). Use a "
                 "DNATCO/NDB-annotated CIF, or --basepairs fr3d[/red]"
             )
-            return
+            return None
         use_basepairs = "cif"
     else:
         use_basepairs = basepairs
@@ -2775,6 +2786,7 @@ def pdb(
             chain_id=chain,
             include_pseudoknots=pseudoknots,
             quiet=quiet,
+            stacking=layout3d,
         )
 
         # If FR3D returned a sequence but no base pairs (crash/failure),
@@ -2803,7 +2815,7 @@ def pdb(
 
     if not sequence or not dot_bracket:
         rprint("[red]Error: Could not extract secondary structure[/red]")
-        return
+        return None
 
     if not quiet:
         rprint(f"Sequence length: {len(sequence)}")
@@ -2811,7 +2823,7 @@ def pdb(
 
     # --- Full-sequence expansion (missing residues) ---
     resolved_mask = None
-    full_sequence, mask, _used_chain = fr3d_utils.get_full_sequence(
+    full_sequence, mask, used_chain = fr3d_utils.get_full_sequence(
         str(file_path), chain
     )
     if full_sequence and len(full_sequence) > len(sequence):
@@ -2882,6 +2894,7 @@ def pdb(
         # ``<structure_id>`` basename, so collapse the template suffix here.
         return pdb_pipeline.rename_templated_outputs(results_folder, structure_id)
 
+    matched_template = None
     if mode == "templatefree":
         run_templatefree()
     else:
@@ -2896,7 +2909,7 @@ def pdb(
                 "[yellow]Try --mode templatefree, or --mode auto, which "
                 "falls back to the FR3D-derived layout automatically.[/yellow]"
             )
-            return
+            return None
         else:
             # auto: no template matched -> fall back to templatefree. Clear
             # the partial `draw` output first so it can't shadow the
@@ -2932,6 +2945,30 @@ def pdb(
                 "[yellow]Diagram generation completed. Check output folder.[/yellow]"
             )
 
+    # --- 3D-informed layout: same chain, same FR3D annotation ---
+    layout3d_json = None
+    if layout3d and use_basepairs == "rnaview":
+        if not quiet:
+            rprint(
+                "[yellow]3D-informed layout skipped: it needs FR3D base pairs "
+                "(--basepairs fr3d or cif)[/yellow]"
+            )
+    elif layout3d and (chain or used_chain):
+        layout = viewer_layouts.run_layout3d(
+            file_path,
+            extraction_dir / f"{structure_id}_basepair.txt",
+            output_path / "layout3d",
+            structure_id,
+            chains=[chain or used_chain],
+            n_nt=len(sequence),
+            quiet=quiet,
+        )
+        if layout is not None:
+            layout3d_json = output_path / "layout3d" / f"{structure_id}.json"
+
+    # For pdb_2d_3d: which layout the diagram uses, and the 3D-informed one.
+    return {"template": matched_template, "layout3d": layout3d_json}
+
 
 @cli.command("pdb_2d_3d")
 @click.argument("pdb-input", type=click.STRING)
@@ -2955,6 +2992,12 @@ def pdb(
     type=click.Choice(["auto", "templated", "templatefree"]),
     default="auto",
 )
+@click.option(
+    "--layout3d/--no-layout3d",
+    "layout3d",
+    default=True,
+    help="Offer the 3D-informed layout as an alternative 2D layout (default: on).",
+)
 @click.option("--quiet", "-q", is_flag=True, default=False)
 @click.pass_context
 # pylint: disable=too-many-arguments,too-many-locals,too-many-positional-arguments
@@ -2969,6 +3012,7 @@ def pdb_2d_3d(
     pseudoknots,
     rnapuzzler_flag,
     mode,
+    layout3d,
     quiet,
 ):
     """
@@ -2978,7 +3022,9 @@ def pdb_2d_3d(
     ``viewer/`` folder containing ``index.html``, the two JSON blobs
     consumed by pdb-rna-viewer, the structure file, and the viewer
     assets.  Opening ``index.html`` in a browser shows the linked 2D
-    diagram + 3D molstar view.
+    diagram + 3D molstar view.  The 2D panel can switch between the R2DT
+    layout and the 3D-informed one (see ``layout3d``) unless
+    ``--no-layout3d`` is given.
 
     Examples:
 
@@ -2987,17 +3033,21 @@ def pdb_2d_3d(
         r2dt.py pdb_2d_3d ./my_rna.cif output/ --basepairs fr3d
     """
     # 1) Run the existing pdb pipeline.
-    ctx.invoke(
-        pdb,
-        pdb_input=pdb_input,
-        output_folder=output_folder,
-        basepairs=basepairs,
-        structure_format=structure_format,
-        chain=chain,
-        pseudoknots=pseudoknots,
-        rnapuzzler_flag=rnapuzzler_flag,
-        mode=mode,
-        quiet=quiet,
+    pdb_info = (
+        ctx.invoke(
+            pdb,
+            pdb_input=pdb_input,
+            output_folder=output_folder,
+            basepairs=basepairs,
+            structure_format=structure_format,
+            chain=chain,
+            pseudoknots=pseudoknots,
+            rnapuzzler_flag=rnapuzzler_flag,
+            mode=mode,
+            layout3d=layout3d,
+            quiet=quiet,
+        )
+        or {}
     )
 
     # 2) Resolve the file paths the pdb command wrote.
@@ -3113,6 +3163,34 @@ def pdb_2d_3d(
     (viewer_dir / "fr3d.json").write_text(json.dumps(fr3d_data))
     lbn_data = lbn_export.build_lbn_data(api_data, fr3d_data)
     (viewer_dir / "lbn.json").write_text(json.dumps(lbn_data))
+
+    # Alternative layouts: the same labels at other coordinates.
+    layouts = [
+        viewer_layouts.layout_entry(
+            viewer_layouts.DEFAULT_LAYOUT_ID,
+            viewer_layouts.default_layout_label(pdb_info.get("template")),
+        )
+    ]
+    variant = None
+    if pdb_info.get("layout3d"):
+        # The diagram shows the full sequence only when the mask fits it.
+        mask = resolved_mask if resolved_mask and len(resolved_mask) == n_full else None
+        variant = viewer_layouts.layout3d_variant(
+            json.loads(Path(pdb_info["layout3d"]).read_text()),
+            viewer_layouts.single_chain_keys(unit_id_to_position, mask, n_full),
+        )
+        if variant is None and not quiet:
+            rprint(
+                "[yellow]3D-informed layout does not match the viewer's "
+                "numbering; not offered in the viewer.[/yellow]"
+            )
+    viewer_layouts.set_variant(viewer_dir, variant)
+    if variant is not None:
+        layouts.append(
+            viewer_layouts.layout_entry(
+                viewer_layouts.LAYOUT3D_ID, viewer_layouts.LAYOUT3D_LABEL
+            )
+        )
     structure_dest_name = f"{structure_id}.{actual_format}"
     shutil.copyfile(source_structure_path, viewer_dir / structure_dest_name)
 
@@ -3128,6 +3206,7 @@ def pdb_2d_3d(
         annotation_source=viewer_html.ANNOTATION_SOURCE_HTML.get(
             basepairs if basepairs != "auto" else "fr3d"
         ),
+        layouts=layouts,
     )
 
     if not quiet:

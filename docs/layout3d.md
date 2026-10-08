@@ -21,6 +21,13 @@ seeing the architecture of a 3D structure, including RNAs that no template
 covers, assemblies of several chains and designed nanostructures.
 :::
 
+The [`pdb`](./pdb.md) and [`pdb_2d_3d`](./pdb-2d-3d-viewer.md) commands run
+this layout too, on the chains they draw, and write it to `layout3d/` in their
+output folder. The interactive viewers offer it as an
+[alternative 2D layout](./pdb-2d-3d-viewer.md#alternative-2d-layouts), drawn in
+the viewer's own style: the positions are the ones of this layout, without
+helix names and stack colours.
+
 ## Basic usage
 
 ```bash

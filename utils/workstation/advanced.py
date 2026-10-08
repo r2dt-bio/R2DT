@@ -24,7 +24,7 @@ def normalize_draw_advanced(raw: Any) -> Dict[str, Any]:
 
 
 def normalize_structure_advanced(raw: Any) -> Dict[str, Any]:
-    """Validate pdb / compare Advanced fields (pseudoknots, rnapuzzler)."""
+    """Validate pdb / compare Advanced fields (pseudoknots, rnapuzzler, layout3d)."""
     data = raw if isinstance(raw, dict) else {}
     # Default on — match CLI --pseudoknots/--no-pseudoknots default=True
     if "pseudoknots" not in data:
@@ -34,6 +34,8 @@ def normalize_structure_advanced(raw: Any) -> Dict[str, Any]:
     return {
         "pseudoknots": pseudoknots,
         "rnapuzzler": bool(data.get("rnapuzzler")),
+        # Default on — match CLI --layout3d/--no-layout3d default=True
+        "layout3d": bool(data.get("layout3d", True)),
     }
 
 
@@ -91,6 +93,8 @@ def append_structure_flags(cmd: List[str], adv: Dict[str, Any]) -> None:
         cmd.append("--no-pseudoknots")
     if adv.get("rnapuzzler"):
         cmd.append("--rnapuzzler")
+    if not adv.get("layout3d", True):
+        cmd.append("--no-layout3d")
 
 
 def append_stockholm_flags(
@@ -133,6 +137,7 @@ def hash_structure_advanced(digest, adv: Dict[str, Any]) -> None:
     digest.update(b"adv-struct\0")
     digest.update(b"1" if adv.get("pseudoknots", True) else b"0")
     digest.update(b"1" if adv.get("rnapuzzler") else b"0")
+    digest.update(b"1" if adv.get("layout3d", True) else b"0")
     digest.update(b"\0")
 
 

@@ -15,7 +15,7 @@ from pathlib import Path
 import click  # pylint: disable=import-error
 from rich import print as rprint
 
-from utils import lbn_export, viewer_export, viewer_html
+from utils import lbn_export, viewer_export, viewer_html, viewer_layouts
 
 # Set by r2dt.py after it defines the ``templatefree`` click command: these
 # helpers re-run the 2D layout via ``ctx.invoke(templatefree, ...)``, and the
@@ -175,6 +175,8 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
     score_chains=None,
     chain_views=None,
     rnapuzzler_flag=False,
+    layout3d=True,
+    ref_layout3d=None,
 ):
     """Assemble the interactive 3-panel compare page.
 
@@ -183,6 +185,12 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
     generated from the model's own structure so the viewer can switch on
     demand. Each panel's data lives under ``ref/`` / ``model/`` / ``model-own/``
     next to ``index.html``.
+
+    ``ref_layout3d`` is the reference's layout3d JSON, if any: it becomes the
+    3D-informed layout of the reference panel and of the model panel's
+    "same as reference" view. With ``layout3d`` the model's own structure gets
+    one too. Every layout of a panel is an ``api.<id>.json`` next to its
+    ``api.json`` (see ``utils.viewer_layouts``).
     """
     # pylint: disable=import-outside-toplevel
     from utils import multichain
@@ -270,6 +278,7 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
             chains=chain_list,
             auto_order=False,
             quiet=quiet,
+            stacking=layout3d,
         )
         if model_result is None:
             rprint("[red]Error: could not extract base pairs from the model[/red]")
@@ -496,9 +505,20 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
     (ref_dir / "bp-compare.json").write_text(json.dumps(model_pair_keys))
     (model_dir / "bp-compare.json").write_text(json.dumps(ref_pair_keys))
 
+    # 3D-informed layout of the reference. The model panel's shared view is
+    # drawn on the reference's coordinates, so it gets the same file.
+    ref_variant = viewer_layouts.layout3d_variant(
+        ref_layout3d,
+        [viewer_layouts.unit_key(unit_id) for unit_id in result.unit_ids],
+        result.chain_of,
+    )
+    for folder in (ref_dir, model_dir):
+        viewer_layouts.set_variant(folder, ref_variant)
+
     # Independent model layout (always for real models) so the viewer can
     # switch the right-hand 2D between shared-reference and own coordinates.
     model_own_layout = None
+    own_variant = None
     if model_result is not None and not model_is_simulated:
         if not quiet:
             rprint("Generating model's own 2D layout (templatefree)...")
@@ -552,6 +572,21 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
             (own_dir / "fr3d.json").write_text(json.dumps(own_fr3d))
             (own_dir / "lbn.json").write_text(json.dumps(own_lbn))
             (own_dir / "bp-compare.json").write_text(json.dumps(ref_keys_own))
+            if layout3d:
+                own_variant = viewer_layouts.layout3d_variant(
+                    viewer_layouts.run_layout3d(
+                        model_cif,
+                        model_result.basepair_file,
+                        output_path / "model_layout3d",
+                        _safe_id(model_id),
+                        chains=model_result.order,
+                        n_nt=len(model_result.sequence),
+                        quiet=quiet,
+                    ),
+                    [viewer_layouts.unit_key(u) for u in model_result.unit_ids],
+                    model_result.chain_of,
+                )
+            viewer_layouts.set_variant(own_dir, own_variant)
             # Dual-key maps (same as model/) so 3D click-through works.
             if (model_dir / "label-maps.json").is_file():
                 shutil.copyfile(
@@ -588,12 +623,35 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
             "bpCompare": {"role": "model"},
         },
     ]
+    # Layouts each 2D panel can switch between. The model panel's shared view
+    # follows whatever the reference panel (index 0) currently shows.
+    default_entry = viewer_layouts.layout_entry(
+        viewer_layouts.DEFAULT_LAYOUT_ID, viewer_layouts.default_layout_label()
+    )
+    layout3d_entry = viewer_layouts.layout_entry(
+        viewer_layouts.LAYOUT3D_ID, viewer_layouts.LAYOUT3D_LABEL
+    )
+    panels[0]["layouts"] = [default_entry] + ([layout3d_entry] if ref_variant else [])
+    panels[1]["layouts"] = [{"id": "shared", "label": "Same as reference", "follow": 0}]
     if model_own_layout:
         panels[1]["layoutModes"] = {
             "shared": {"baseUrl": "model/", "labelBridge": None},
             "own": model_own_layout,
         }
         panels[1]["defaultLayoutMode"] = "shared"
+        panels[1]["layouts"][0]["mode"] = "shared"
+        panels[1]["layouts"].append(
+            {**default_entry, "id": "own", "label": "Own layout", "mode": "own"}
+        )
+        if own_variant:
+            panels[1]["layouts"].append(
+                {
+                    **layout3d_entry,
+                    "id": "own-3d",
+                    "label": "Own 3D-informed",
+                    "mode": "own",
+                }
+            )
     if chain_views:
         panels[0]["chainViews"] = chain_views
     molstar = {

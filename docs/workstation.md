@@ -52,8 +52,8 @@ Use the header to switch modes. Each mode has its own job list and a **New …**
 | Mode | What it is for |
 | --- | --- |
 | **2D** | Secondary-structure diagrams from a FASTA sequence |
-| **2D + 3D** | One PDB/mmCIF with linked 2D topology and 3D view |
-| **2D + 2D + 3D** (Compare) | Reference vs model, INF scores, shared layout, optional model own-layout |
+| **2D + 3D** | One PDB/mmCIF with linked 2D topology and 3D view, with a choice of 2D layouts |
+| **2D + 2D + 3D** (Compare) | Reference vs model, INF scores, shared layout, optional model own-layout, 3D-informed layouts |
 | **Alignments** | Stockholm / R-scape → covariation-annotated diagrams |
 
 ### Compare workflow
@@ -90,6 +90,10 @@ In the 2D toolbar, **Nested** filters which pairs are shown:
 - **On** — nested pairs only
 
 On Compare pages that use the shared (reference) layout, the model panel follows the reference for this filter.
+
+### 2D layouts
+
+The **Layout** selector under a 2D panel switches between the R2DT layout and the [3D-informed layout](./pdb-2d-3d-viewer.md#alternative-2d-layouts). Both are computed when the job runs; untick **Offer the 3D-informed layout as an alternative** under **Advanced** to skip the second one. While base-pair editing is available, switching layout reloads the page on the chosen layout, with your saved edits.
 
 ### Export and sharing
 

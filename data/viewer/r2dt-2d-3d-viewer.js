@@ -37,6 +37,78 @@
     return null;
   }
 
+  // ── Alternative 2D layouts ──────────────────────────────────────────────
+  // A panel numbers its nucleotides 1..N; base pairs, LBN rows, scores and
+  // 3D links are keyed by those labels, so a layout is just other coordinates
+  // for the same labels. `layouts` is a list of {id, label, file}: api.json
+  // is the default layout, and every other file (api.<id>.json, written by
+  // utils/viewer_layouts.py) holds only what differs from it.
+  const DEFAULT_LAYOUT_FILE = 'api.json';
+
+  function normalizeLayouts(layouts) {
+    if (!Array.isArray(layouts)) return [];
+    return layouts
+      .filter((l) => l && l.id != null)
+      .map((l) => ({ ...l, id: String(l.id), label: l.label || String(l.id) }));
+  }
+
+  function findLayout(layouts, id) {
+    return (layouts || []).find((l) => l.id === id) || null;
+  }
+
+  async function loadLayoutApi(baseUrl, baseApi, file) {
+    if (!file || file === DEFAULT_LAYOUT_FILE) return baseApi;
+    const variant = await fetchJson(resolveUrl(baseUrl, file));
+    return { ...baseApi, ...variant };
+  }
+
+  function cloneJson(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  }
+
+  // ?layout=<id> (single viewer) / ?layout0=<id>&layout1=<id> (compare panels)
+  // select the layout shown first.
+  function layoutFromUrl(param) {
+    try {
+      return new URLSearchParams(global.location.search).get(param);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Workstation editing binds to a panel when the page loads, so there a
+  // layout switch reloads the page on the new layout instead of re-mounting.
+  function reloadWithLayouts(params) {
+    const search = new URLSearchParams(global.location.search);
+    Object.entries(params).forEach(([key, value]) => {
+      if (value == null) search.delete(key);
+      else search.set(key, value);
+    });
+    global.location.search = search.toString();
+  }
+
+  function buildLayoutRow(layouts, activeId, onChange) {
+    const row = document.createElement('label');
+    row.className = 'r2dt-layout-toggle';
+    const caption = document.createElement('span');
+    caption.className = 'r2dt-layout-toggle-label';
+    caption.textContent = 'Layout';
+    const select = document.createElement('select');
+    select.className = 'r2dt-layout-select';
+    select.title = 'Same structure and base pairs, drawn with another 2D layout';
+    layouts.forEach((layout) => {
+      const option = document.createElement('option');
+      option.value = layout.id;
+      option.textContent = layout.label;
+      if (layout.id === activeId) option.selected = true;
+      select.appendChild(option);
+    });
+    select.addEventListener('change', () => onChange(select.value));
+    row.append(caption, select);
+    row._select = select;
+    return row;
+  }
+
   function resolveMount(mount) {
     if (!mount) throw new Error('R2DTViewer.create: mount is required');
     if (typeof mount === 'string') {
@@ -313,7 +385,11 @@
       structureUrl = `${structureId}.${ext}`;
     }
     const resolvedStructureUrl = resolveUrl(normalized, structureUrl);
-    const apiData = opts.apiData || await fetchJson(resolveUrl(normalized, 'api.json'));
+    const apiData = await loadLayoutApi(
+      normalized,
+      opts.apiData || await fetchJson(resolveUrl(normalized, DEFAULT_LAYOUT_FILE)),
+      opts.apiFile
+    );
     const fr3dData = opts.fr3dData || await fetchJson(resolveUrl(normalized, 'fr3d.json'));
     // otherPairKeys is only present in compare mode (bpCompare set at all);
     // fetch it lazily from this panel's own folder when not passed inline.
@@ -335,6 +411,7 @@
       fr3dData,
       lbnData: opts.lbnData || null,
       bpCompare,
+      layouts: opts.layouts || manifest?.layouts || null,
       PDB_LOWER: structureId.toLowerCase(),
     };
   }
@@ -910,6 +987,11 @@
     vis.append(panel2d, panel3d);
     root.appendChild(vis);
 
+    if (Array.isArray(opts.layouts) && opts.layouts.length > 1
+        && typeof opts.onLayoutChange === 'function') {
+      root.appendChild(buildLayoutRow(opts.layouts, opts.layoutId, opts.onLayoutChange));
+    }
+
     if (opts.showLbn !== false) {
       const lbnPanel = document.createElement('div');
       lbnPanel.id = 'lbn-panel';
@@ -1458,14 +1540,65 @@
   function buildBackbonePointList() {
     const pts = [];
     const paths = apiData.svg_paths || [];
+    const labels = apiData.label_seq_ids || [];
     for (let i = 2; i < paths.length; i++) {
       const tokens = paths[i].split(/[M,]/).filter((s) => s !== '');
       if (tokens.length < 4) continue;
       const x = parseFloat(tokens[2]);
       const y = parseFloat(tokens[3]);
-      if (!isNaN(x) && !isNaN(y)) pts.push({ x, y });
+      if (!isNaN(x) && !isNaN(y)) pts.push({ x, y, label: labels[i - 1] });
     }
     return pts;
+  }
+
+  // A layout may say where the backbone is not a drawn line: after the labels
+  // in `backbone_breaks` (chain ends) it stops, and each [a, b] step in
+  // `connectors` is too long to draw as backbone, so it becomes a dashed arrow
+  // from a to b. Returns the runs of points to join and those arrows.
+  function splitBackbone(ptList) {
+    const stops = new Set((apiData.backbone_breaks || []).map(Number));
+    const jumps = new Set(
+      (apiData.connectors || []).map((c) => `${+c[0]}_${+c[1]}`)
+    );
+    const runs = [[]];
+    const arrows = [];
+    ptList.forEach((pt, i) => {
+      runs[runs.length - 1].push(pt);
+      const next = ptList[i + 1];
+      if (!next) return;
+      const jump = jumps.has(`${+pt.label}_${+next.label}`);
+      if (jump) arrows.push([pt, next]);
+      if (jump || stops.has(+pt.label)) runs.push([]);
+    });
+    return { runs, arrows };
+  }
+
+  // Dashed shaft and arrowhead for each connector, kept clear of the letters
+  // at both ends. `step` is the diagram's typical nucleotide spacing.
+  function connectorPaths(arrows, step) {
+    let shafts = '';
+    let heads = '';
+    arrows.forEach(([from, to]) => {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const length = Math.hypot(dx, dy);
+      const gap = 0.6 * step;
+      if (length <= 2 * gap + 0.5 * step) return;
+      const ux = dx / length;
+      const uy = dy / length;
+      const x1 = from.x + ux * gap;
+      const y1 = from.y + uy * gap;
+      const x2 = to.x - ux * gap;
+      const y2 = to.y - uy * gap;
+      const head = 0.45 * step;
+      const bx = x2 - ux * head;
+      const by = y2 - uy * head;
+      const wx = -uy * head * 0.45;
+      const wy = ux * head * 0.45;
+      shafts += `M ${x1},${y1} L ${bx},${by} `;
+      heads += `M ${x2},${y2} L ${bx + wx},${by + wy} L ${bx - wx},${by - wy} Z `;
+    });
+    return { shafts, heads };
   }
 
   function backboneSmoothPath(pts, tension) {
@@ -1493,7 +1626,10 @@
     if (!svg) return false;
     const existing = svg.querySelector('.r2dt-backbone-overlay');
     if (!backboneVisible) {
-      if (existing) existing.remove();
+      if (existing) {
+        svg.querySelectorAll('.r2dt-backbone-connector').forEach((el) => el.remove());
+        existing.remove();
+      }
       return true;
     }
     // Idempotent: if the overlay is already present, do nothing. This
@@ -1502,7 +1638,11 @@
     if (existing) return true;
     const ptList = buildBackbonePointList();
     if (!ptList.length) return false;
-    const pathD = backboneSmoothPath(ptList, BACKBONE_SMOOTH_TENSION);
+    const { runs, arrows } = splitBackbone(ptList);
+    const pathD = runs
+      .map((run) => backboneSmoothPath(run, BACKBONE_SMOOTH_TENSION))
+      .filter(Boolean)
+      .join(' ');
     if (!pathD) return false;
     const inner = svg.querySelector('[class^="rnaTopoSvg_"]');
     if (!inner) return false;
@@ -1524,6 +1664,29 @@
     // Insert as the first child of the plugin's inner group so the same
     // zoom/pan transform applies to the overlay as to the nucleotides.
     inner.insertBefore(pathEl, inner.firstChild);
+    if (arrows.length) {
+      const { shafts, heads } = connectorPaths(
+        arrows, calculateLayoutScale(apiData.svg_paths || []) / 0.9
+      );
+      const width = isSmall ? 1.6 : 1;
+      [
+        { d: shafts, fill: 'none', dash: `${3 * width} ${3 * width}` },
+        { d: heads, fill: BACKBONE_STROKE, dash: null },
+      ].forEach((part) => {
+        if (!part.d) return;
+        const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        el.setAttribute('class', 'r2dt-backbone-connector');
+        el.setAttribute('d', part.d);
+        el.setAttribute('fill', part.fill);
+        el.setAttribute('stroke', BACKBONE_STROKE);
+        el.setAttribute('stroke-width', String(width));
+        el.setAttribute('stroke-linejoin', 'round');
+        if (part.dash) el.setAttribute('stroke-dasharray', part.dash);
+        el.setAttribute('opacity', pathEl.getAttribute('opacity'));
+        el.style.pointerEvents = 'none';
+        inner.insertBefore(el, pathEl.nextSibling);
+      });
+    }
     return true;
   }
   // Declared up front so the post-render fixup pass (which skips
@@ -1984,6 +2147,7 @@
       }, 0);
     });
     mo.observe(container, { childList: true, subtree: true });
+    ctx.cleanup.push(() => mo.disconnect());
   }
 
   function isFilterCheckboxVisible(cb) {
@@ -2509,24 +2673,22 @@
     // bubble-phase listener on document never runs for clicks on the 2D canvas.
     // Defer closing so we do not run a synthetic filter click before other
     // capture handlers (e.g. zoom buttons) on the same event.
-    document.addEventListener(
-      'click',
-      (ev) => {
-        if (isBasePairsPanelOpen()) {
-          if (!ev.target.closest(
-            '#mainMenu .menu-dropdown, #checkboxes, .r2dt-bp-filter-panel'
-          )) {
-            setTimeout(closeBasePairsPanel, 0);
-          }
+    const onOutsideClick = (ev) => {
+      if (isBasePairsPanelOpen()) {
+        if (!ev.target.closest(
+          '#mainMenu .menu-dropdown, #checkboxes, .r2dt-bp-filter-panel'
+        )) {
+          setTimeout(closeBasePairsPanel, 0);
         }
-        if (isBpListPanelOpen()) {
-          if (!ev.target.closest('.r2dt-bp-list-dropdown, .r2dt-bp-list-panel')) {
-            setTimeout(closeBpListPanel, 0);
-          }
+      }
+      if (isBpListPanelOpen()) {
+        if (!ev.target.closest('.r2dt-bp-list-dropdown, .r2dt-bp-list-panel')) {
+          setTimeout(closeBpListPanel, 0);
         }
-      },
-      true
-    );
+      }
+    };
+    document.addEventListener('click', onOutsideClick, true);
+    ctx.cleanup.push(() => document.removeEventListener('click', onOutsideClick, true));
   }
 
   function mountFilterLegend() {
@@ -2831,9 +2993,12 @@
   }
 
   // --- 3D viewer (optional; compare pages use a shared molstar pane) ---
+  // A layout switch re-runs initViewer on a new 2D panel and hands back the
+  // 3D pane it already has (ctx.molstar), camera and all.
   let molstar = null;
   if (link3d && panel3d && !panel3d.hidden) {
-    molstar = await renderMolstarPlugin(panel3d, STRUCTURE_URL, STRUCTURE_FORMAT);
+    molstar = ctx.molstar
+      || await renderMolstarPlugin(panel3d, STRUCTURE_URL, STRUCTURE_FORMAT);
   }
 
   ctx.handles = {
@@ -3175,7 +3340,7 @@
   // that path isn't currently rendered (e.g. nested pairs in the non-nested
   // view). Handle row clicks directly so every listed pair updates 3D.
   const bpListId = 'bpListDialog-' + STRUCTURE_ID.toLowerCase();
-  document.addEventListener('click', (ev) => {
+  const onBpListClick = (ev) => {
     const li = ev.target.closest?.('#' + bpListId + ' li');
     if (!li || !root.contains(li)) return;
     if (li.classList.contains('r2dt-bp-list-section')) return;
@@ -3183,7 +3348,9 @@
     const b = +li.dataset.r2dtBpB;
     if (!a || !b) return;
     selectBasePair(a, b, findBPPath(a, b));
-  });
+  };
+  document.addEventListener('click', onBpListClick);
+  ctx.cleanup.push(() => document.removeEventListener('click', onBpListClick));
   // The plugin re-renders bp paths when the filter changes, so reattach.
   const bpObserver = new MutationObserver(() => {
     if (bpObserver._pending) return;
@@ -3192,28 +3359,38 @@
   });
   const bpContainer = panel2d;
   if (bpContainer) bpObserver.observe(bpContainer, { childList: true, subtree: true });
+  ctx.cleanup.push(() => bpObserver.disconnect());
   // 2D hover intentionally does not update the 3D view -- only clicks
   // on nucleotides or base-pair lines cause a 3D selection/focus.
 
   if (link3d && molstar) {
     // 3D -> 2D (already wired inside pdb-rna-viewer when subscribeEvents).
     // We just translate auth -> label in the listener that fires here.
-    document.addEventListener('PDB.molstar.click', (ev) => {
+    // Named so a layout switch can drop them with the panel they drive.
+    const onMolstarClick = (ev) => {
       if (!ev.eventData || ev.eventData.auth_asym_id !== CHAIN_ID) return;
       const label = authToLabel[ev.eventData.auth_seq_id];
       if (!label) return;
       selectResidue(label);
-    });
-    document.addEventListener('PDB.molstar.mouseover', (ev) => {
+    };
+    const onMolstarOver = (ev) => {
       if (!ev.eventData || ev.eventData.auth_asym_id !== CHAIN_ID) return;
       const label = authToLabel[ev.eventData.auth_seq_id];
       if (!label) return;
       document.dispatchEvent(new CustomEvent('protvista-mouseover', {
         detail: { start: label, end: label },
       }));
-    });
-    document.addEventListener('PDB.molstar.mouseout', () => {
+    };
+    const onMolstarOut = () => {
       document.dispatchEvent(new CustomEvent('protvista-mouseout', { detail: {} }));
+    };
+    document.addEventListener('PDB.molstar.click', onMolstarClick);
+    document.addEventListener('PDB.molstar.mouseover', onMolstarOver);
+    document.addEventListener('PDB.molstar.mouseout', onMolstarOut);
+    ctx.cleanup.push(() => {
+      document.removeEventListener('PDB.molstar.click', onMolstarClick);
+      document.removeEventListener('PDB.molstar.mouseover', onMolstarOver);
+      document.removeEventListener('PDB.molstar.mouseout', onMolstarOut);
     });
   }
 
@@ -3696,9 +3873,9 @@
   // Chains that *do* interact are always shown together in one view instead,
   // with no selector.
   //
-  // `layoutModes`: optional {shared, own} for the model panel — switch between
-  // the shared reference layout and the model's own templatefree layout.
-  function buildCompareSlot(title, subtitle, chainViews, layoutModes, onLayoutMode) {
+  // `layouts`: the 2D layouts this panel can switch between (see
+  // compareLayoutsOf); a selector is shown when there is more than one.
+  function buildCompareSlot(title, subtitle, chainViews, layouts, activeLayout, onLayout) {
     const slot = document.createElement('div');
     slot.className = 'r2dt-compare-slot';
     const heading = document.createElement('h2');
@@ -3732,35 +3909,10 @@
     body.className = 'r2dt-compare-slot-body';
     slot.appendChild(body);
     slot._body = body;
-    if (layoutModes && layoutModes.shared && layoutModes.own && typeof onLayoutMode === 'function') {
-      const row = document.createElement('div');
-      row.className = 'r2dt-layout-toggle';
-      row.setAttribute('role', 'group');
-      row.setAttribute('aria-label', 'Model 2D layout');
-      const caption = document.createElement('span');
-      caption.className = 'r2dt-layout-toggle-label';
-      caption.textContent = 'Choose layout';
-      row.appendChild(caption);
-      const modes = [
-        { id: 'shared', label: 'Same as reference' },
-        { id: 'own', label: 'Own layout' },
-      ];
-      modes.forEach((m) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'r2dt-layout-toggle-btn' + (m.id === 'shared' ? ' is-active' : '');
-        btn.textContent = m.label;
-        btn.dataset.mode = m.id;
-        btn.addEventListener('click', () => {
-          if (btn.classList.contains('is-active')) return;
-          row.querySelectorAll('.r2dt-layout-toggle-btn').forEach((b) => {
-            b.classList.toggle('is-active', b === btn);
-          });
-          onLayoutMode(m.id);
-        });
-        row.appendChild(btn);
-      });
+    if (Array.isArray(layouts) && layouts.length > 1 && typeof onLayout === 'function') {
+      const row = buildLayoutRow(layouts, activeLayout, onLayout);
       slot.appendChild(row);
+      slot._layoutSelect = row._select;
     }
     return slot;
   }
@@ -3791,6 +3943,24 @@
     return legend;
   }
 
+  // Layouts of a compare panel: {id, label, file} plus, for the model panel,
+  // `mode` (a key of its layoutModes: which data folder and label bridge) and
+  // `follow` (show whatever layout that other panel currently shows). Pages
+  // written before `layouts` existed only carry the model panel's
+  // {shared, own} layoutModes.
+  function compareLayoutsOf(pOpts) {
+    const layouts = normalizeLayouts(pOpts.layouts);
+    if (layouts.length) return layouts;
+    const modes = pOpts.layoutModes;
+    if (modes && modes.shared && modes.own) {
+      return [
+        { id: 'shared', label: 'Same as reference', mode: 'shared' },
+        { id: 'own', label: 'Own layout', mode: 'own' },
+      ];
+    }
+    return [];
+  }
+
   function mapThroughBridge(bridge, direction, label) {
     if (label == null || !bridge) return label;
     const table = direction === 'toShared' ? bridge.toShared : bridge.fromShared;
@@ -3818,40 +3988,92 @@
 
     const opts = userOptions || {};
     const mountEl = resolveMount(opts.mount);
+    // api.json is the default layout; the others are loaded when selected.
     const panelData = await resolvePanelData(opts.baseUrl || '.', opts);
+    const layouts = normalizeLayouts(panelData.layouts);
+    let layoutId = null;
+    let ctx = null;
 
-    const dom = buildViewerDom(mountEl, {
-      structureId: panelData.structureId,
-      layout: opts.layout || 'side-by-side',
-      height: opts.height,
-      panelWidth: opts.panelWidth,
-      showLbn: opts.showLbn !== false,
-      showLegend: opts.showLegend !== false,
-    });
+    // Build the viewer on one layout. On a layout switch the 3D pane is moved
+    // into the new DOM as it is (structure, camera), so only the 2D side and
+    // what hangs off it (toolbar, lists, LBN) are rebuilt.
+    async function mount(layout) {
+      const apiData = cloneJson(await loadLayoutApi(
+        panelData.baseUrl, panelData.apiData, layout && layout.file
+      ));
+      const kept = ctx && ctx.handles && ctx.handles.molstar
+        ? { molstar: ctx.handles.molstar, panel3d: ctx.panel3d }
+        : null;
+      if (ctx) {
+        ctx.cleanup.forEach((fn) => { try { fn(); } catch (_) {} });
+        if (kept) kept.panel3d.remove();
+      }
+      layoutId = layout ? layout.id : null;
 
-    const ctx = {
-      root: dom.root,
-      panel2d: dom.panel2d,
-      panel3d: dom.panel3d,
-      baseUrl: panelData.baseUrl,
-      resolveUrl: panelData.resolveUrl,
-      STRUCTURE_ID: panelData.structureId,
-      CHAIN_ID: panelData.chainId,
-      STRUCTURE_URL: panelData.structureUrl,
-      STRUCTURE_FORMAT: panelData.structureFormat,
-      PDB_LOWER: panelData.PDB_LOWER,
-      apiData: panelData.apiData,
-      fr3dData: panelData.fr3dData,
-      showLbn: opts.showLbn !== false,
-      link3d: true,
-      cleanup: [],
-      handles: null,
-    };
+      const dom = buildViewerDom(mountEl, {
+        structureId: panelData.structureId,
+        layout: opts.layout || 'side-by-side',
+        height: opts.height,
+        panelWidth: opts.panelWidth,
+        showLbn: opts.showLbn !== false,
+        showLegend: opts.showLegend !== false,
+        layouts,
+        layoutId,
+        onLayoutChange: setLayout,
+      });
+      if (kept) {
+        dom.panel3d.replaceWith(kept.panel3d);
+        dom.panel3d = kept.panel3d;
+      }
 
-    await initViewer(ctx);
+      ctx = {
+        root: dom.root,
+        panel2d: dom.panel2d,
+        panel3d: dom.panel3d,
+        baseUrl: panelData.baseUrl,
+        resolveUrl: panelData.resolveUrl,
+        STRUCTURE_ID: panelData.structureId,
+        CHAIN_ID: panelData.chainId,
+        STRUCTURE_URL: panelData.structureUrl,
+        STRUCTURE_FORMAT: panelData.structureFormat,
+        PDB_LOWER: panelData.PDB_LOWER,
+        apiData,
+        fr3dData: cloneJson(panelData.fr3dData),
+        showLbn: opts.showLbn !== false,
+        link3d: true,
+        molstar: kept ? kept.molstar : null,
+        cleanup: [],
+        handles: null,
+      };
+      await initViewer(ctx);
+    }
+
+    let pending = Promise.resolve();
+    function setLayout(id) {
+      const layout = findLayout(layouts, String(id));
+      if (!layout || layout.id === layoutId) return pending;
+      if (global.__r2dtEditing) {
+        reloadWithLayouts({ layout: layout.id });
+        return pending;
+      }
+      pending = pending.then(() => mount(layout)).catch((err) => {
+        console.error('R2DTViewer: layout switch failed', err);
+        const select = mountEl.querySelector('.r2dt-layout-select');
+        if (select) select.value = layoutId;
+      });
+      return pending;
+    }
+
+    await mount(
+      findLayout(layouts, layoutFromUrl('layout'))
+      || findLayout(layouts, opts.defaultLayout)
+      || layouts[0]
+      || null
+    );
 
     const handle = {
-      root: ctx.root,
+      get root() { return ctx.root; },
+      layouts,
       destroy() {
         ctx.cleanup.forEach((fn) => { try { fn(); } catch (_) {} });
         mountEl.innerHTML = '';
@@ -3864,6 +4086,10 @@
       selectBasePair(a, b) {
         return ctx.handles?.selectBasePair?.(a, b);
       },
+      getLayout() {
+        return layoutId;
+      },
+      setLayout,
     };
     activeViewer = handle;
     // Workstation-only editing: probe + dynamic script load. Static hosts
@@ -3930,7 +4156,39 @@
     // panel has rendered, since row order needs every source's labels).
     const mergedLbn = { highlight() {}, setVisibility() {} };
 
-    async function mountPanel2d(i, pOpts, modeCfg) {
+    // Layout of each 2D panel, by id into panelLayouts[i].
+    const panelLayouts = panels.map(compareLayoutsOf);
+    const panelLayoutId = panels.map((pOpts, i) => {
+      const wanted = [
+        layoutFromUrl(`layout${i}`), pOpts.defaultLayout, pOpts.defaultLayoutMode,
+      ].find((id) => findLayout(panelLayouts[i], id));
+      return wanted || (panelLayouts[i][0] && panelLayouts[i][0].id) || null;
+    });
+
+    function layoutFile(i) {
+      const entry = findLayout(panelLayouts[i], panelLayoutId[i]);
+      if (!entry) return DEFAULT_LAYOUT_FILE;
+      if (entry.follow != null && +entry.follow !== i) return layoutFile(+entry.follow);
+      return entry.file || DEFAULT_LAYOUT_FILE;
+    }
+
+    // Where panel i's current layout lives: data folder and label bridge (from
+    // its mode, if any) and the coordinates file within that folder.
+    function layoutConfig(i) {
+      const entry = findLayout(panelLayouts[i], panelLayoutId[i]);
+      const modes = panels[i].layoutModes || {};
+      const mode = (entry && entry.mode && modes[entry.mode]) || null;
+      return {
+        baseUrl: (mode && mode.baseUrl) || null,
+        labelBridge: (mode && mode.labelBridge) || null,
+        apiFile: layoutFile(i),
+        own: !!(entry && entry.mode === 'own'),
+      };
+    }
+
+    async function mountPanel2d(i) {
+      const pOpts = panels[i];
+      const modeCfg = layoutConfig(i);
       const slot = panelSlots[i];
       const body = slot._body || slot;
       // Tear down previous mount in this slot body (layout switch).
@@ -3942,12 +4200,13 @@
 
       const resolvedOpts = {
         ...pOpts,
-        baseUrl: (modeCfg && modeCfg.baseUrl) || pOpts.baseUrl,
+        baseUrl: modeCfg.baseUrl || pOpts.baseUrl,
+        apiFile: modeCfg.apiFile,
       };
       // LBN for the model panel always stays on the shared-layout data so
       // TP/FP/FN rows remain in the reference label space. Own-layout only
       // swaps the 2D diagram.
-      if (i === 1 && modeCfg && modeCfg.baseUrl && modeCfg.baseUrl !== 'model/') {
+      if (i === 1 && modeCfg.baseUrl && modeCfg.baseUrl !== 'model/') {
         // Keep bpCompare/role from panel opts; lbn fetched from shared model/.
         resolvedOpts.lbnData = undefined;
       }
@@ -3968,12 +4227,7 @@
 
       // Shared-layout model: retag crossing vs the reference nested backbone
       // so Nested filters the pairs that look nested on this diagram.
-      const usingOwnLayout = !!(
-        modeCfg
-        && pOpts.layoutModes
-        && pOpts.layoutModes.own
-        && modeCfg.baseUrl === pOpts.layoutModes.own.baseUrl
-      );
+      const usingOwnLayout = modeCfg.own;
       if (i > 0 && !usingOwnLayout && panelCtxs[0]?.fr3dData) {
         reclassifyCrossingVsLayout(
           panelData.fr3dData.annotations,
@@ -4024,7 +4278,7 @@
           return ctx.handles?.selectBasePair?.(a, b);
         },
       };
-      panelBridges[i] = (modeCfg && modeCfg.labelBridge) || null;
+      panelBridges[i] = modeCfg.labelBridge;
       lbnSources[i] = {
         panelIdx,
         label: pOpts.title || panelData.structureId,
@@ -4040,31 +4294,49 @@
 
     let rebuildIdxByPdb = null;
 
+    // Switch panel i to another layout. Panels that follow it ("same as
+    // reference") are redrawn with it.
+    let pendingSwitch = Promise.resolve();
+    function setPanelLayout(i, id) {
+      const previous = panelLayoutId[i];
+      if (!findLayout(panelLayouts[i], id) || id === previous) return pendingSwitch;
+      if (global.__r2dtEditing) {
+        reloadWithLayouts(Object.fromEntries(
+          panelLayoutId.map((current, k) => [`layout${k}`, k === i ? id : current])
+        ));
+        return pendingSwitch;
+      }
+      pendingSwitch = pendingSwitch.then(async () => {
+        panelLayoutId[i] = id;
+        await mountPanel2d(i);
+        for (let k = 0; k < panels.length; k++) {
+          const entry = findLayout(panelLayouts[k], panelLayoutId[k]);
+          if (k !== i && entry && entry.follow != null && +entry.follow === i) {
+            await mountPanel2d(k);
+          }
+        }
+      }).catch((err) => {
+        console.error('R2DTViewer: layout switch failed', err);
+        panelLayoutId[i] = previous;
+        const select = panelSlots[i] && panelSlots[i]._layoutSelect;
+        if (select) select.value = previous;
+      });
+      return pendingSwitch;
+    }
+
     for (let i = 0; i < panels.length; i++) {
       const pOpts = panels[i];
-      const hasModes = pOpts.layoutModes && pOpts.layoutModes.shared && pOpts.layoutModes.own;
       const slot = buildCompareSlot(
         pOpts.title || '',
         pOpts.subtitle || '',
         pOpts.chainViews,
-        hasModes ? pOpts.layoutModes : null,
-        hasModes
-          ? (modeId) => {
-              const cfg = pOpts.layoutModes[modeId];
-              if (!cfg) return;
-              mountPanel2d(i, pOpts, cfg).catch((err) => {
-                console.error('R2DTViewer: layout switch failed', err);
-              });
-            }
-          : null
+        panelLayouts[i],
+        panelLayoutId[i],
+        (id) => setPanelLayout(i, id)
       );
       grid.appendChild(slot);
       panelSlots[i] = slot;
-      const initialMode = pOpts.defaultLayoutMode || 'shared';
-      const initialCfg = hasModes
-        ? (pOpts.layoutModes[initialMode] || pOpts.layoutModes.shared)
-        : null;
-      await mountPanel2d(i, pOpts, initialCfg);
+      await mountPanel2d(i);
     }
 
     // One shared LBN widget below the grid (both structures' rows, TP/FP/FN
@@ -4310,16 +4582,20 @@
       root: compareRoot,
       panels: panelHandles,
       molstar,
+      getLayout(panelIndex) {
+        return panelLayoutId[panelIndex];
+      },
+      setLayout: setPanelLayout,
       destroy() {
         cleanup.forEach((fn) => { try { fn(); } catch (_) {} });
         mountEl.innerHTML = '';
         if (activeViewer === handle) activeViewer = null;
       },
       selectResidue(label) {
-        return linkedCtx.handles?.selectResidue?.(label);
+        return panelCtxs[linkIndex].handles?.selectResidue?.(label);
       },
       selectBasePair(a, b) {
-        return linkedCtx.handles?.selectBasePair?.(a, b);
+        return panelCtxs[linkIndex].handles?.selectBasePair?.(a, b);
       },
     };
     activeViewer = handle;
@@ -4366,11 +4642,13 @@
     if (panelCtxs.length >= 2
         && typeof global.R2DTBpEdit.attachCompare === 'function') {
       await global.R2DTBpEdit.attachCompare({ panelCtxs, jobId });
+      global.__r2dtEditing = true;
       return;
     }
     if (panelCtxs.length === 1
         && typeof global.R2DTBpEdit.attachSingle === 'function') {
       await global.R2DTBpEdit.attachSingle({ panelCtx: panelCtxs[0], jobId });
+      global.__r2dtEditing = true;
     }
   }
 

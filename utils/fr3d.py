@@ -127,6 +127,7 @@ def run_fr3d(
     output_dir: str,
     category: str = "basepair",
     quiet: bool = False,
+    stacking: bool = False,
 ) -> Optional[str]:
     """
     Run FR3D NA_pairwise_interactions.py on a structure file.
@@ -141,6 +142,8 @@ def run_fr3d(
             Several categories are comma-separated (e.g. "basepair,stacking");
             each writes its own {pdb_id}_{category}.txt.
         quiet: If True, suppress FR3D progress output.
+        stacking: If True, annotate base stacking too (adds "stacking" to
+            ``category``); the 3D-informed layout uses it.
 
     Returns:
         Path to the basepairs output file, or None if failed.
@@ -148,6 +151,8 @@ def run_fr3d(
     structure_path = Path(structure_file)
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
+    if stacking and "stacking" not in category.split(","):
+        category += ",stacking"
 
     # Extract PDB ID from filename (handle .gz extension)
     stem = structure_path.stem
@@ -1037,6 +1042,7 @@ def get_secondary_structure_fr3d(
     model_id: Optional[int] = None,
     include_pseudoknots: bool = False,
     quiet: bool = False,
+    stacking: bool = False,
 ) -> Tuple[Optional[str], Optional[str]]:
     """
     Extract RNA secondary structure from a 3D structure using FR3D.
@@ -1050,6 +1056,8 @@ def get_secondary_structure_fr3d(
         model_id: Optional model ID to extract. If None, uses first model.
         include_pseudoknots: If True, include pseudoknots using Aa, Bb notation.
         quiet: If True, suppress verbose output.
+        stacking: If True, also annotate base stacking ({id}_stacking.txt next
+            to the base-pair file), which the 3D-informed layout uses.
 
     Returns:
         Tuple of (sequence, dot_bracket) or (None, None) if failed.
@@ -1075,7 +1083,9 @@ def get_secondary_structure_fr3d(
         print(f"Extracted sequence: {len(sequence)} nucleotides")
 
     # Run FR3D to get basepair annotations
-    basepair_file = run_fr3d(str(structure_path), output_dir, quiet=quiet)
+    basepair_file = run_fr3d(
+        str(structure_path), output_dir, quiet=quiet, stacking=stacking
+    )
     if not basepair_file:
         if not quiet:
             print("FR3D analysis failed, returning unpaired structure")

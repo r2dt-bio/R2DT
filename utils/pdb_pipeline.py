@@ -15,6 +15,7 @@ from rich import print as rprint
 
 from utils import compare_viewer, pdb_fetch
 from utils import rnaview as rnaview_utils
+from utils import viewer_layouts
 
 # Set by r2dt.py after it defines the ``templatefree`` click command: these
 # helpers re-run the 2D layout via ``ctx.invoke(templatefree, ...)``, and the
@@ -38,6 +39,7 @@ def run_multichain_pdb(  # pylint: disable=too-many-arguments,too-many-positiona
     model_file=None,
     model_chains=None,
     _skip_partition=False,
+    layout3d=True,
 ):
     """Build a single combined 2D diagram from multiple RNA chains.
 
@@ -57,6 +59,9 @@ def run_multichain_pdb(  # pylint: disable=too-many-arguments,too-many-positiona
     them). ``_skip_partition`` is for the sibling reference-only pages this
     generates for the picker — they already name an exact chain set and
     shouldn't recurse into building their own siblings.
+
+    With ``layout3d`` the same chains are also drawn as a 3D-informed layout
+    (``layout3d/``), which the compare viewer offers as an alternative.
     """
     # pylint: disable=import-outside-toplevel
     from utils import multichain
@@ -112,6 +117,7 @@ def run_multichain_pdb(  # pylint: disable=too-many-arguments,too-many-positiona
                         other_components,
                         rnapuzzler_flag,
                         quiet,
+                        layout3d=layout3d,
                     )
 
     result = multichain.assemble(
@@ -120,6 +126,7 @@ def run_multichain_pdb(  # pylint: disable=too-many-arguments,too-many-positiona
         chains=chain_list,
         auto_order=auto_order,
         quiet=quiet,
+        stacking=layout3d,
     )
     if result is None:
         rprint("[red]Error: multi-chain extraction failed[/red]")
@@ -200,6 +207,18 @@ def run_multichain_pdb(  # pylint: disable=too-many-arguments,too-many-positiona
         if not quiet:
             rprint(f"[green]Success! Combined SVG created: {svg_path}[/green]")
 
+        ref_layout3d = None
+        if layout3d:
+            ref_layout3d = viewer_layouts.run_layout3d(
+                file_path,
+                result.basepair_file,
+                output_path / "layout3d",
+                structure_id,
+                chains=result.order,
+                n_nt=len(result.sequence),
+                quiet=quiet,
+            )
+
         if simulate_model and not compare:
             emit_simulated_model_panel(
                 svg_path, structure_id, result, simulate_seed, quiet
@@ -219,6 +238,8 @@ def run_multichain_pdb(  # pylint: disable=too-many-arguments,too-many-positiona
                 score_chains=score_chains,
                 chain_views=chain_views,
                 rnapuzzler_flag=rnapuzzler_flag,
+                layout3d=layout3d,
+                ref_layout3d=ref_layout3d,
             )
     elif not quiet:
         rprint("[yellow]Diagram generation completed. Check output folder.[/yellow]")
@@ -239,6 +260,7 @@ def build_chain_views(
     other_components,
     rnapuzzler_flag,
     quiet,
+    layout3d=True,
 ):
     """Generate a reference-only sibling page for each of ``other_components``
     — RNA chains of the same structure that don't interact with the ones
@@ -278,6 +300,7 @@ def build_chain_views(
             model_file=file_path,
             model_chains=",".join(comp),
             _skip_partition=True,
+            layout3d=layout3d,
         )
         views.append(
             {

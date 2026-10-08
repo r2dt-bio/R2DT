@@ -14,6 +14,7 @@ limitations under the License.
 
 import filecmp
 import glob
+import json
 import os
 import shutil
 import tempfile
@@ -1355,6 +1356,71 @@ class TestViewerExport(unittest.TestCase):
         }
         self.assertEqual(len(pairs), 1)
         self.assertEqual(pairs[frozenset((18, 35))], "cHW")
+
+
+class TestViewerLayouts(unittest.TestCase):
+    """Alternative 2D layouts in the viewer page, its manifest and upgrades."""
+
+    LAYOUTS = [
+        {"id": "auto", "label": "R2DT template (E_Phe)", "file": "api.json"},
+        {"id": "3d", "label": "3D-informed", "file": "api.3d.json"},
+    ]
+
+    def test_page_and_manifest_list_the_layouts(self):
+        """render() passes the layouts to R2DTViewer.create and to manifest.json."""
+        from utils import viewer_html
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            viewer_html.render(folder, "1EHZ", "A", "1EHZ.cif", "cif")
+            self.assertIn("layouts: [],", (folder / "index.html").read_text())
+            manifest = json.loads((folder / "manifest.json").read_text())
+            self.assertNotIn("layouts", manifest)
+
+            viewer_html.render(
+                folder, "1EHZ", "A", "1EHZ.cif", "cif", layouts=self.LAYOUTS
+            )
+            page = (folder / "index.html").read_text()
+            manifest = json.loads((folder / "manifest.json").read_text())
+        self.assertIn(f"layouts: {json.dumps(self.LAYOUTS)},", page)
+        self.assertEqual(manifest["layouts"], self.LAYOUTS)
+
+    def test_upgrade_keeps_layouts_that_still_have_their_file(self):
+        """Re-rendering a viewer folder does not drop or invent a layout."""
+        from utils import upgrade_viewers
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "manifest.json").write_text(json.dumps({"layouts": self.LAYOUTS}))
+            (folder / "api.json").write_text("{}")
+            # pylint: disable=protected-access
+            self.assertEqual(upgrade_viewers._layouts(folder), self.LAYOUTS[:1])
+            (folder / "api.3d.json").write_text("{}")
+            self.assertEqual(upgrade_viewers._layouts(folder), self.LAYOUTS)
+            (folder / "manifest.json").write_text("{}")
+            self.assertIsNone(upgrade_viewers._layouts(folder))
+
+    def test_workstation_layout3d_option(self):
+        """The 3D-informed layout is on unless switched off, and is part of the job hash."""
+        import hashlib
+
+        from utils.workstation import advanced
+
+        default = advanced.normalize_structure_advanced({})
+        off = advanced.normalize_structure_advanced({"layout3d": False})
+        self.assertTrue(default["layout3d"])
+        self.assertFalse(off["layout3d"])
+        flags = {}
+        digests = {}
+        for name, adv in (("default", default), ("off", off)):
+            flags[name] = []
+            advanced.append_structure_flags(flags[name], adv)
+            digest = hashlib.sha256()
+            advanced.hash_structure_advanced(digest, adv)
+            digests[name] = digest.hexdigest()
+        self.assertNotIn("--no-layout3d", flags["default"])
+        self.assertIn("--no-layout3d", flags["off"])
+        self.assertNotEqual(digests["default"], digests["off"])
 
 
 class TestInfScopes(unittest.TestCase):

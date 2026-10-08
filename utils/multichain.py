@@ -88,6 +88,9 @@ class MultiChainStructure:  # pylint: disable=too-many-instance-attributes
     inter_pairs: List[Tuple[int, int]] = field(default_factory=list)
     # Every base pair (all Leontis–Westhof families) as (i, j, family), for INF.
     all_pairs: List[Tuple[int, int, str]] = field(default_factory=list)
+    # FR3D unit id of every position, and the FR3D base-pair file they come from.
+    unit_ids: List[Optional[str]] = field(default_factory=list)
+    basepair_file: Optional[str] = None
 
     def counts(self) -> Dict[str, int]:
         """Small summary useful for logging and the order scorer."""
@@ -506,6 +509,7 @@ def assemble(  # pylint: disable=too-many-arguments,too-many-positional-argument
     auto_order: bool = True,
     model_id: Optional[int] = None,
     quiet: bool = False,
+    stacking: bool = False,
 ) -> Optional[MultiChainStructure]:
     """Extract, concatenate, and partition the selected RNA chains.
 
@@ -517,6 +521,8 @@ def assemble(  # pylint: disable=too-many-arguments,too-many-positional-argument
             selected chains.  If False, use ``chains`` as the literal order.
         model_id: Model to extract (default: first model).
         quiet: Suppress FR3D and progress output.
+        stacking: Also have FR3D annotate base stacking (``*_stacking.txt``
+            next to the base-pair file), for the 3D-informed layout.
 
     Returns:
         A MultiChainStructure, or None if extraction failed.
@@ -532,7 +538,9 @@ def assemble(  # pylint: disable=too-many-arguments,too-many-positional-argument
     if len(chain_data) < 1:
         return None
 
-    basepair_file = fr3d_utils.run_fr3d(cif_file, output_dir, quiet=quiet)
+    basepair_file = fr3d_utils.run_fr3d(
+        cif_file, output_dir, quiet=quiet, stacking=stacking
+    )
     if not basepair_file:
         if not quiet:
             print("[multichain] FR3D failed")
@@ -555,6 +563,10 @@ def assemble(  # pylint: disable=too-many-arguments,too-many-positional-argument
     combined, _, _, _, _ = _combined_map(chain_data, result.order)
     all_bp = read_all_bp(basepair_file, target_model=target_model)
     result.all_pairs = _map_all_bp(all_bp, combined)
+    result.unit_ids = [None] * len(result.sequence)
+    for unit_id, position in combined.items():
+        result.unit_ids[position] = unit_id
+    result.basepair_file = basepair_file
 
     if not quiet:
         print(f"[multichain] order={'+'.join(result.order)} {result.counts()}")

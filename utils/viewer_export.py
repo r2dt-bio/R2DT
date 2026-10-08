@@ -88,6 +88,11 @@ def _build_svg_paths(positions: List[Tuple[float, float]]) -> List[str]:
     return paths
 
 
+def build_svg_paths(positions: List[Tuple[float, float]]) -> List[str]:
+    """``svg_paths`` for nucleotide centres given in label order."""
+    return _build_svg_paths(positions)
+
+
 def _parse_unit_id(unit_id: str) -> Tuple[str, str, str, int, str]:
     """Split ``pdb|model|chain|nt|seq_id[|ins_code]`` into typed parts.
 

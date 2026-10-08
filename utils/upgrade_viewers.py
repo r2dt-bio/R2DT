@@ -32,6 +32,25 @@ def _manifest_field(folder: Path, key: str) -> Optional[str]:
         return None
 
 
+def _layouts(folder: Path) -> Optional[list]:
+    """The folder's alternative 2D layouts that still have their file."""
+    manifest_path = folder / "manifest.json"
+    if not manifest_path.is_file():
+        return None
+    try:
+        layouts = json.loads(manifest_path.read_text()).get("layouts")
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    if not isinstance(layouts, list):
+        return None
+    kept = [
+        entry
+        for entry in layouts
+        if isinstance(entry, dict) and (folder / str(entry.get("file"))).is_file()
+    ]
+    return kept or None
+
+
 def _parse_config(index_html: str) -> Optional[dict]:
     match = _CONFIG_RE.search(index_html)
     if not match:
@@ -90,6 +109,9 @@ def upgrade_viewer_folder(folder: Path) -> bool:
     else:
         structure_filename, structure_format = _structure_from_folder(folder)
 
+    # Read before render() rewrites manifest.json.
+    layouts = _layouts(folder)
+
     lbn_data = lbn_export.build_lbn_data(api_data, fr3d_data)
     (folder / "lbn.json").write_text(json.dumps(lbn_data))
     for name in (
@@ -105,6 +127,7 @@ def upgrade_viewer_folder(folder: Path) -> bool:
         structure_filename=structure_filename,
         structure_format=structure_format,
         annotation_source=_annotation_source(index_html),
+        layouts=layouts,
     )
     return True
 

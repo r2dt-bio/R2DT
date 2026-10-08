@@ -2,7 +2,8 @@
 
 Unit tests cover the geometry (arcs, the crossing index, the angle grid,
 superposition), the annotation readers, Leontis-Westhof symbol orientation,
-stacking and coaxial-stack detection, symmetry detection and the metrics.
+stacking and coaxial-stack detection, symmetry detection, the metrics and the
+layout as an alternative 2D layout of the viewers (``utils/viewer_layouts``).
 
 Regression tests lay out the structures of ``tests/examples/layout3d``
 (``manifest.tsv``; see its README) and hold them to the drawing rules -- no
@@ -23,6 +24,7 @@ from types import SimpleNamespace
 import numpy as np
 from click.testing import CliRunner
 
+from utils import viewer_layouts
 from utils.layout3d import geometry as geo
 from utils.layout3d.cli import layout3d as layout3d_command
 from utils.layout3d.constants import PAIR_WIDTH, SPACING_FLOOR
@@ -437,6 +439,183 @@ class TestLayout3dCommand(unittest.TestCase):
         self.assertIn(b">acc<", svgs[0])
         self.assertEqual(len(layout["nucleotides"]), 76)
         self.assertEqual(layout["metrics"]["coaxial_in_line"], 1.0)
+
+
+class TestLayout3dViewer(unittest.TestCase):
+    """The layout as an alternative 2D layout of the 2D+3D viewers."""
+
+    @staticmethod
+    def strand(count, chain="A", start=0.0, connectors=()):
+        """A layout3d JSON of one straight strand, one unit per nucleotide."""
+        return {
+            "nucleotides": [
+                {"chain": chain, "num": q + 1, "icode": "", "x": start + q, "y": 0.0}
+                for q in range(count)
+            ],
+            "connectors": [list(step) for step in connectors],
+            "metrics": {"connectors": len(connectors)},
+        }
+
+    @staticmethod
+    def centres(variant):
+        """Nucleotide centres of a variant in layout units, in label order."""
+        points = []
+        for path in variant["svg_paths"][2:]:
+            numbers = [float(x) for x in path.replace("M", ",").split(",") if x]
+            points.append(
+                (
+                    numbers[2] / viewer_layouts.UNIT_PX,
+                    numbers[3] / viewer_layouts.UNIT_PX,
+                )
+            )
+        return points
+
+    def assert_no_overlaps(self, points):
+        """No two nucleotide centres closer than the layout's spacing floor."""
+        closest = min(
+            math.dist(a, b) for i, a in enumerate(points) for b in points[i + 1 :]
+        )
+        self.assertGreaterEqual(closest, 0.9)
+
+    def test_arc_has_unit_steps_on_the_asked_side(self):
+        """A gap too short for a straight line becomes an arc of unit steps."""
+        for side in (1, -1):
+            arc = viewer_layouts.arc_between((0.0, 0.0), (2.0, 0.0), 5, side)
+            self.assertEqual(len(arc), 5)
+            steps = [
+                math.dist(a, b) for a, b in zip([(0.0, 0.0)] + arc, arc + [(2.0, 0.0)])
+            ]
+            for step in steps:
+                self.assertAlmostEqual(step, 1.0, places=6)
+            self.assertTrue(all(side * y > 0 for _, y in arc))
+        line = viewer_layouts.arc_between((0.0, 0.0), (10.0, 0.0), 4, 1)
+        self.assertEqual([round(x, 6) for x, _ in line], [2.0, 4.0, 6.0, 8.0])
+        self.assertTrue(all(y == 0 for _, y in line))
+
+    def test_unit_ids_give_residue_keys(self):
+        """Unit ids are read as layout3d reads them, insertion codes included."""
+        self.assertEqual(viewer_layouts.unit_key("1EHZ|1|A|G|10"), ("A", 10, ""))
+        self.assertEqual(viewer_layouts.unit_key("4V9F|1|0|A|100|||B"), ("0", 100, "B"))
+        self.assertIsNone(viewer_layouts.unit_key("1EHZ|1|A|G|x"))
+        self.assertIsNone(viewer_layouts.unit_key(None))
+        keys = viewer_layouts.single_chain_keys(
+            {"X|1|A|G|5": 0, "X|1|A|C|7": 1}, [False, True, False, True], 4
+        )
+        self.assertEqual(keys, [None, ("A", 5, ""), None, ("A", 7, "")])
+
+    def test_labels_keep_the_layout(self):
+        """With every label in the layout, the drawing is the layout itself."""
+        layout = self.strand(6)
+        variant = viewer_layouts.layout3d_variant(
+            layout, [("A", q + 1, "") for q in range(6)]
+        )
+        points = self.centres(variant)
+        self.assertEqual(len(variant["svg_paths"]), 6 + 2)
+        for a, b in zip(points, points[1:]):
+            self.assertAlmostEqual(math.dist(a, b), 1.0, places=6)
+        self.assertEqual(variant["dimensions"]["width"], (5 + 4) * 25.0)
+        self.assertEqual(variant["connectors"], [])
+        self.assertEqual(variant["backbone_breaks"], [])
+        self.assertEqual(variant["_layout"]["filled"], 0)
+
+    def test_unresolved_labels_are_drawn_between_their_neighbours(self):
+        """Labels without coordinates get a place of their own, without overlaps."""
+        layout = self.strand(8)
+        placed = [("A", q + 1, "") for q in range(8)]
+        keys = [None] * 3 + placed[:4] + [None] * 6 + placed[4:] + [None] * 2
+        variant = viewer_layouts.layout3d_variant(layout, keys)
+        points = self.centres(variant)
+        self.assertEqual(len(points), len(keys))
+        self.assertEqual(variant["_layout"]["placed"], 8)
+        self.assertEqual(variant["_layout"]["filled"], 11)
+        self.assert_no_overlaps(points)
+        # the six unresolved residues bulge out between labels 7 and 14
+        gap = points[6:14]
+        self.assertTrue(all(math.dist(a, b) < 1.5 for a, b in zip(gap, gap[1:])))
+        self.assertTrue(all(abs(y - gap[0][1]) > 0.5 for _, y in gap[1:-1]))
+
+    def test_connectors_and_chain_ends(self):
+        """Connectors follow the labels; the backbone stops at a chain end."""
+        layout = self.strand(5, connectors=[(1, 2), (3, 4)])
+        other = self.strand(4, chain="B", start=20.0)
+        layout["nucleotides"] += other["nucleotides"]
+        keys = [("A", q + 1, "") for q in range(5)] + [
+            ("B", q + 1, "") for q in range(4)
+        ]
+        # an unresolved residue between A4 and A5 takes the place of that connector
+        keys.insert(4, None)
+        chains = ["A"] * 6 + ["B"] * 4
+        variant = viewer_layouts.layout3d_variant(layout, keys, chains)
+        self.assertEqual(variant["connectors"], [[2, 3]])
+        self.assertEqual(variant["backbone_breaks"], [6])
+        self.assert_no_overlaps(self.centres(variant))
+
+    def test_another_numbering_is_not_drawn(self):
+        """A layout of other residues, or none at all, gives no variant."""
+        layout = self.strand(6)
+        self.assertIsNone(
+            viewer_layouts.layout3d_variant(layout, [("Z", q, "") for q in range(6)])
+        )
+        self.assertIsNone(viewer_layouts.layout3d_variant(None, [("A", 1, "")]))
+        self.assertIsNone(
+            viewer_layouts.layout3d_variant(
+                layout, [("A", 1, ""), ("B", 1, "")], ["A", "B"]
+            )
+        )
+
+    def test_variant_file_follows_the_layout(self):
+        """The coordinates file is written, and removed when there is no layout."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.assertTrue(viewer_layouts.set_variant(folder, {"svg_paths": []}))
+            self.assertTrue((folder / "api.3d.json").is_file())
+            self.assertFalse(viewer_layouts.set_variant(folder, None))
+            self.assertFalse((folder / "api.3d.json").exists())
+        self.assertEqual(viewer_layouts.layout_file("auto"), "api.json")
+        self.assertEqual(
+            viewer_layouts.layout_entry(
+                "auto", viewer_layouts.default_layout_label("E_Phe")
+            ),
+            {"id": "auto", "label": "R2DT template (E_Phe)", "file": "api.json"},
+        )
+        self.assertEqual(viewer_layouts.default_layout_label(), "Template-free")
+
+    def test_trna_in_the_viewer_numbering(self):
+        """tRNA laid out by the command, then mapped onto a viewer's labels."""
+        basepairs = EXAMPLES / "1EHZ_basepair.txt"
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = viewer_layouts.run_layout3d(
+                EXAMPLES / "1EHZ.cif.gz", basepairs, tmp, "1EHZ", ["A"], quiet=True
+            )
+            self.assertTrue((Path(tmp) / "1EHZ.svg").is_file())
+            skipped = viewer_layouts.run_layout3d(
+                EXAMPLES / "1EHZ.cif.gz",
+                basepairs,
+                Path(tmp) / "big",
+                "1EHZ",
+                ["A"],
+                n_nt=viewer_layouts.LAYOUT3D_MAX_NT + 1,
+                quiet=True,
+            )
+            missing = viewer_layouts.run_layout3d(
+                EXAMPLES / "1EHZ.cif.gz",
+                Path(tmp) / "none_basepair.txt",
+                Path(tmp) / "none",
+                "1EHZ",
+                quiet=True,
+            )
+        self.assertIsNone(skipped)
+        self.assertIsNone(missing)
+        self.assertEqual(len(layout["nucleotides"]), 76)
+        # the viewer shows a sequence with two unresolved residues at each end
+        keys = [(n["chain"], n["num"], n["icode"]) for n in layout["nucleotides"]]
+        variant = viewer_layouts.layout3d_variant(
+            layout, [None] * 2 + keys + [None] * 2
+        )
+        self.assertEqual(variant["_layout"]["placed"], 76)
+        self.assertEqual(len(variant["svg_paths"]), 80 + 2)
+        self.assertEqual(len(variant["connectors"]), layout["metrics"]["connectors"])
+        self.assert_no_overlaps(self.centres(variant))
 
 
 class TestLayout3dRegression(unittest.TestCase):
