@@ -32,7 +32,7 @@ _MOLSTAR_CDN_CSS = (
 VIEWER_PLUGIN_FILENAME = "pdb-rna-viewer-plugin-0.3.0.js"
 VIEWER_CSS_FILENAME = "pdb-rna-viewer-0.3.0.css"
 # Bump when r2dt-2d-3d-viewer.css / r2dt-2d-3d-viewer.js change materially (cache-bust query).
-_R2DT_ASSETS_VERSION = "145"
+_R2DT_ASSETS_VERSION = "146"
 # R2DT-owned overrides (toolbar chrome, toggles, floating buttons).
 R2DT_CSS_FILENAME = "r2dt-2d-3d-viewer.css"
 # The interaction glue (``R2DTViewer.create`` API).
@@ -174,7 +174,8 @@ _COMPARE_TEMPLATE = """<!DOCTYPE html>
   .mc-inf-title {{ color: #374151; font-weight: 600; }}
   .mc-inf-item {{ display: inline-flex; align-items: baseline; gap: 6px; cursor: help; }}
   .mc-inf-key {{ color: #6b7280; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }}
-  .mc-inf-val {{ font-weight: 700; font-variant-numeric: tabular-nums; font-size: 15px; }}
+  .mc-inf-val {{ font-weight: 700; font-variant-numeric: tabular-nums; font-size: 15px;
+                 color: #111827; }}
   .mc-inf-downloads {{ position: relative; margin-left: auto; }}
   .mc-inf-download-summary {{ list-style: none; cursor: pointer; user-select: none;
                               font-size: 12px; font-weight: 600; color: #1d4ed8;
@@ -225,23 +226,9 @@ R2DTViewer.createCompare({{
 """
 
 
-def _inf_colour(value: Optional[float]) -> str:
-    """Traffic-light colour for an INF value (green good → red poor)."""
-    if value is None:
-        return "#9ca3af"
-    if value >= 0.95:
-        return "#16a34a"
-    if value >= 0.85:
-        return "#65a30d"
-    if value >= 0.60:
-        return "#d97706"
-    return "#dc2626"
-
-
 def _inf_block_html(m: Dict[str, Any], label: str, desc: str) -> str:
     value = m.get("inf")
     text = "n/a" if value is None else f"{value:.3f}"
-    colour = _inf_colour(value)
     title = (
         f"{desc} — TP {m.get('tp', 0)}, "
         f"FP {m.get('fp', 0)} (model-only), "
@@ -250,7 +237,7 @@ def _inf_block_html(m: Dict[str, Any], label: str, desc: str) -> str:
     return (
         f'<span class="mc-inf-item" title="{title}">'
         f'<span class="mc-inf-key">{label}</span>'
-        f'<span class="mc-inf-val" style="color:{colour}">{text}</span></span>'
+        f'<span class="mc-inf-val">{text}</span></span>'
     )
 
 

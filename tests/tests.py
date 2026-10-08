@@ -1501,6 +1501,20 @@ class TestCompareViewerHelpers(unittest.TestCase):
         overlay_scored_chain_ids(api, _Model(), score_offsets=[2, 3])
         self.assertEqual(api["chain_ids"], [None, "0", "0", "X", "X", None])
 
+    def test_inf_values_are_not_coloured(self):
+        """INF scores are plain text: green, blue and red mean TP, FN and FP."""
+        from utils import viewer_html
+
+        metrics = {
+            key: {"inf": value, "tp": 1, "fp": 0, "fn": 0}
+            for key, value in (("wc", 0.99), ("nwc", 0.2), ("all", None))
+        }
+        # pylint: disable=protected-access
+        html = viewer_html._format_inf_metrics(metrics)
+        self.assertIn('<span class="mc-inf-val">0.990</span>', html)
+        self.assertIn('<span class="mc-inf-val">n/a</span>', html)
+        self.assertNotIn("style=", html)
+
 
 class TestPdbCommand(unittest.TestCase):
     """End-to-end tests for r2dt.py pdb command."""

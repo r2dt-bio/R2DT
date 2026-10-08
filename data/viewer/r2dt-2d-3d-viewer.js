@@ -3765,6 +3765,32 @@
     return slot;
   }
 
+  // What the base-pair colours mean, shown above the compare panels. The same
+  // three colours mark pairs in the 2D diagrams, the pair lists and the LBN.
+  function buildDiffLegend() {
+    const legend = document.createElement('div');
+    legend.className = 'r2dt-diff-legend';
+    const title = document.createElement('span');
+    title.className = 'r2dt-diff-legend-title';
+    title.textContent = 'Base pairs';
+    legend.appendChild(title);
+    [
+      ['tp', 'TP', 'in both structures'],
+      ['fn', 'FN', 'reference only (missing in the model)'],
+      ['fp', 'FP', 'model only'],
+    ].forEach(([kind, code, meaning]) => {
+      const item = document.createElement('span');
+      item.className = 'r2dt-diff-legend-item';
+      const swatch = document.createElement('span');
+      swatch.className = `r2dt-diff-legend-swatch r2dt-diff-legend-swatch--${kind}`;
+      const name = document.createElement('b');
+      name.textContent = code;
+      item.append(swatch, name, document.createTextNode(` ${meaning}`));
+      legend.appendChild(item);
+    });
+    return legend;
+  }
+
   function mapThroughBridge(bridge, direction, label) {
     if (label == null || !bridge) return label;
     const table = direction === 'toShared' ? bridge.toShared : bridge.fromShared;
@@ -3884,6 +3910,9 @@
         '--r2dt-compare-panel-height',
         typeof opts.panelHeight === 'number' ? `${opts.panelHeight}px` : String(opts.panelHeight)
       );
+    }
+    if (panels.some((panel) => panel.bpCompare)) {
+      compareRoot.appendChild(buildDiffLegend());
     }
     const grid = document.createElement('div');
     grid.className = 'r2dt-compare-grid';

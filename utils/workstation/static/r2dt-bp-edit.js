@@ -657,14 +657,6 @@
     '0v6H9V6h1.5zM3.5 4.5h9l-.7 9.2A1.5 1.5 0 0 1 10.3 15H5.7a1.5 1.5 0 0 1-1.5-1.3L3.5 ' +
     '4.5z"/></svg>';
 
-  function infColour(value) {
-    if (value == null) return '#9ca3af';
-    if (value >= 0.95) return '#16a34a';
-    if (value >= 0.85) return '#65a30d';
-    if (value >= 0.60) return '#d97706';
-    return '#dc2626';
-  }
-
   function updateInfBar(metrics, scopes) {
     var bar = document.querySelector('.mc-inf');
     if (!bar || !metrics) return;
@@ -682,10 +674,7 @@
       var val = m.inf;
       var text = val == null ? 'n/a' : Number(val).toFixed(3);
       var v = item.querySelector('.mc-inf-val');
-      if (v) {
-        v.textContent = text;
-        v.style.color = infColour(val);
-      }
+      if (v) v.textContent = text;
       item.title =
         'TP ' + (m.tp || 0) + ', FP ' + (m.fp || 0) + ' (model-only), FN ' +
         (m.fn || 0) + ' (missing in model)';
@@ -712,10 +701,7 @@
         var m = inf[spec.key] || {};
         var val = m.inf;
         var v = item.querySelector('.mc-inf-val');
-        if (v) {
-          v.textContent = val == null ? 'n/a' : Number(val).toFixed(3);
-          v.style.color = infColour(val);
-        }
+        if (v) v.textContent = val == null ? 'n/a' : Number(val).toFixed(3);
       });
     });
   }
