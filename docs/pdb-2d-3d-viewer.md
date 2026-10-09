@@ -47,10 +47,12 @@ The `--rnapuzzler` flag only applies to the templatefree path; in templated mode
 
 ## Alternative 2D layouts
 
-The 2D panel can show the same structure with more than one layout. A **Layout** selector under the panels switches between them; base pairs, the dot-bracket panel, selections and the 3D view stay the same, because a layout only moves the nucleotides.
+The 2D panel can show the same structure with more than one layout. A **Layout** selector under the panels switches between them; base pairs, the dot-bracket panel and selections stay the same, because a layout only moves the nucleotides.
 
 - **R2DT template (*id*)** or **Template-free** — the layout chosen by `--mode`, shown first.
 - **3D-informed** — helices placed where they sit in 3D, with coaxial stacks in line (see [3D-anchored layouts](./layout3d.md)). A backbone step that is too long to draw is shown as a dashed arrow. Residues without coordinates are placed between their neighbours and dimmed as usual.
+
+Selecting the 3D-informed layout also turns the 3D panel to the [view the layout was drawn in](./layout3d.md#view), so that what is left, right, up and down in the diagram is left, right, up and down in 3D. The zoom and the point the camera looks at are kept, and switching back to the R2DT layout leaves the 3D panel as it is. The 3D panel is not turned for a symmetric assembly drawn as a ring of tiles, which no single view matches.
 
 The 3D-informed layout is computed by default and left out, with a note, when it cannot be made (see [output files](./pdb.md#output-files)); `--no-layout3d` skips it. To open a page on a given layout, add `?layout=3d` to its URL.
 
@@ -78,7 +80,7 @@ In addition to everything the `pdb` command writes, the output folder gets a `vi
 └── pdb-rna-viewer-0.3.0.css            # 2D viewer stylesheet (vendored in R2DT)
 ```
 
-`api.json` holds the default layout. Every other layout is an `api.<id>.json` next to it with only what differs — the positions (`svg_paths`, `dimensions`) and, for the 3D-informed layout, `connectors` and `backbone_breaks` — and is listed under `layouts` in `manifest.json`.
+`api.json` holds the default layout. Every other layout is an `api.<id>.json` next to it with only what differs — the positions (`svg_paths`, `dimensions`) and, for the 3D-informed layout, `connectors`, `backbone_breaks` and the view of the 3D structure it was drawn in (`_layout.view`) — and is listed under `layouts` in `manifest.json`.
 
 `api.json` and `fr3d.json` are derived from R2DT's `*.colored.json`, `*.colored.svg`, and `*_basepair.txt` outputs and use 1-based positions aligned to the full (mask-expanded) deposited sequence, so unresolved residues are preserved.
 
@@ -139,6 +141,8 @@ Output layout adds to `viewer/`:
 When the model has a layout of its own, `model-own/` holds the same files in the model's numbering, with the model's own 3D-informed layout in `model-own/api.3d.json`.
 
 Each 2D panel has its own **Layout** selector. The reference panel switches between **Template-free** and **3D-informed**. The model panel offers **Same as reference**, which follows whatever the reference panel shows so that equivalent residues line up, **Own layout** and **Own 3D-informed**. `?layout0=3d&layout1=own-3d` in the URL opens the page on those layouts (panel 0 is the reference). Use `--no-layout3d` to leave the 3D-informed layouts out.
+
+The shared 3D panel turns to the view of a 3D-informed layout when a panel is switched to it, as in the single-structure viewer; with both panels on one, it follows the panel switched last, and a page opened on them starts on the reference's. The model is shown superposed on the reference, and the view of its own 3D-informed layout is turned with it.
 
 As with the single-structure viewer, every file is fetched via a relative URL — `index.html` itself carries no structural data, so hosting a compare page is the same "upload the folder" deal as [Embedding on your own site](#embedding-on-your-own-site), just with `ref/`/`model/` added alongside the structure files.
 

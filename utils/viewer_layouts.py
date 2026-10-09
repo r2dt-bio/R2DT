@@ -198,6 +198,27 @@ def run_layout3d(
     return json.loads(result.read_text())
 
 
+def turn_view(layout: Optional[dict], rotation) -> Optional[dict]:
+    """``layout`` with its view turned along with the structure.
+
+    The compare viewer shows a model superposed on the reference, ``shown =
+    model @ rotation + shift`` (row vectors), while the model's own layout is
+    made from the coordinates of the model file: its view has to turn too.
+    With no ``rotation`` (the model is shown as it is) nothing changes.
+    """
+    view = (layout or {}).get("view")
+    if rotation is None or not view:
+        return layout
+    turned = {
+        axis: [
+            round(sum(float(vector[k]) * float(rotation[k][j]) for k in range(3)), 5)
+            for j in range(3)
+        ]
+        for axis, vector in view.items()
+    }
+    return {**layout, "view": turned}
+
+
 # ---------------------------------------------------------------------------
 # Placing labels that the layout does not cover
 # ---------------------------------------------------------------------------
@@ -509,5 +530,7 @@ def layout3d_variant(
             "placed": len(placed),
             "filled": count - len(placed),
             "metrics": layout.get("metrics", {}),
+            # The view of the 3D structure this layout is closest to.
+            "view": layout.get("view"),
         },
     }

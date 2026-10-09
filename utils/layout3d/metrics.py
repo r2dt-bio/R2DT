@@ -350,9 +350,20 @@ def stack_links(model: Model) -> set[frozenset]:
     return links
 
 
-def faithfulness(model: Model, pos: dict, stackings=None) -> dict:
-    """The four 3D-faithfulness metrics (see module docstring)."""
+def view_axes(basis: np.ndarray, rmat: np.ndarray) -> np.ndarray:
+    """(2, 3) unit vectors: the 3D directions a fitted view draws as +x and +y."""
+    return (basis.T @ rmat).T
+
+
+def faithfulness(
+    model: Model, pos: dict, stackings=None
+) -> tuple[dict, np.ndarray | None]:
+    """The four 3D-faithfulness metrics (see module docstring) and the fitted view.
+
+    The view is that of :func:`view_axes`, or None with fewer than three helices.
+    """
     frames = HelixFrames(model, pos)
+    view = None
     out = {
         "position_error": None,
         "angle_error": None,
@@ -365,6 +376,7 @@ def faithfulness(model: Model, pos: dict, stackings=None) -> dict:
         rel, basis, rmat, _ = fit_view(frames)
         out["position_error"] = rel
         out["angle_error"] = angle_error(frames, basis, rmat)
+        view = view_axes(basis, rmat)
     truth = coaxial_truth(model, frames, stackings)
     out["coaxial_3d"] = len(truth)
     if truth:
@@ -375,7 +387,8 @@ def faithfulness(model: Model, pos: dict, stackings=None) -> dict:
         out["coaxial_joined"] = sum(
             frozenset({(sid[a[0]], a[1]), (sid[b[0]], b[1])}) in links for a, b in truth
         )
-    return {
+    rounded = {
         key: (round(value, 3) if isinstance(value, float) else value)
         for key, value in out.items()
     }
+    return rounded, view

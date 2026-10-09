@@ -2,17 +2,20 @@
 
 Unit tests cover the geometry (arcs, the crossing index, the angle grid,
 superposition), the annotation readers, Leontis-Westhof symbol orientation,
-stacking and coaxial-stack detection, symmetry detection, the metrics and the
-layout as an alternative 2D layout of the viewers (``utils/viewer_layouts``).
+stacking and coaxial-stack detection, symmetry detection, the metrics, the
+view of the 3D structure a layout is drawn in and the layout as an alternative
+2D layout of the viewers (``utils/viewer_layouts``).
 
 Regression tests lay out the structures of ``tests/examples/layout3d``
 (``manifest.tsv``; see its README) and hold them to the drawing rules -- no
 overlapping nucleotides, no crossings, no more connectors than
-``baseline.json`` -- and to the 3D coaxial stacks drawn as one ladder.  Set
+``baseline.json`` -- to the 3D coaxial stacks drawn as one ladder, and to a
+view that shows the 3D structure the way it is drawn.  Set
 ``R2DT_UPDATE_LAYOUT3D_BASELINE=1`` to rewrite the baseline instead (in
 Docker, the reference environment).
 """
 
+import gzip
 import json
 import math
 import os
@@ -21,10 +24,11 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+import gemmi
 import numpy as np
 from click.testing import CliRunner
 
-from utils import viewer_layouts
+from utils import multichain, viewer_layouts
 from utils.layout3d import geometry as geo
 from utils.layout3d.cli import layout3d as layout3d_command
 from utils.layout3d.constants import PAIR_WIDTH, SPACING_FLOOR
@@ -36,8 +40,13 @@ from utils.layout3d.helices import (
     stacking_graph,
     stacking_path,
 )
-from utils.layout3d.metrics import angle_error, fit_view, neighbours_kept
-from utils.layout3d.pipeline import LayoutOptions, build_model, compute_layout
+from utils.layout3d.metrics import angle_error, fit_view, neighbours_kept, view_axes
+from utils.layout3d.pipeline import (
+    LayoutOptions,
+    build_model,
+    compute_layout,
+    projector_axes,
+)
 from utils.layout3d.render import lw_symbols, oriented_lw
 from utils.layout3d.structure import (
     PYRIMIDINE,
@@ -61,6 +70,9 @@ ENTRIES = {entry["id"]: entry for entry in read_manifest(EXAMPLES)}
 # depend on the 3D structure only and must match exactly.  The layout-level
 # faithfulness numbers in the baseline are a record, not a test: they vary
 # too much with such noise to judge one structure (see utils.layout3d.evaluate).
+# The view of a layout does hold for one structure: seen along it, the 3D
+# structure is turned against the drawing by a few degrees at most.
+VIEW_TURN_SLACK = 15.0  # degrees
 BASELINE_KEYS = (
     "nucleotides",
     "stacks",
@@ -373,7 +385,11 @@ class TestLayout3dMetrics(unittest.TestCase):
     """Faithfulness metrics on synthetic inputs."""
 
     def test_exact_projection_fits(self):
-        """A similarity image of a projection (even mirrored) fits in position and angle."""
+        """A similarity image of a projection (even mirrored) fits in position and angle.
+
+        Its view is found too: the 3D directions drawn as +x and +y.  A
+        mirrored drawing is the same structure seen from the other side.
+        """
         rng = np.random.default_rng(5)
         x3 = rng.normal(scale=10, size=(9, 3))
         u3 = rng.normal(size=(9, 3))
@@ -396,8 +412,23 @@ class TestLayout3dMetrics(unittest.TestCase):
             self.assertLess(error, 1e-3)
             self.assertAlmostEqual(scale, 0.37, places=3)
             self.assertLess(angle_error(frames, found, rmat), 0.5)
+            axes = view_axes(found, rmat)
+            np.testing.assert_allclose(axes, (basis.T @ turn).T, atol=1e-3)
+            side = float(np.cross(axes[0], axes[1]) @ view)
+            self.assertAlmostEqual(side, np.linalg.det(turn), places=3)
         frames.c2 = rng.normal(size=(9, 2))
         self.assertGreater(fit_view(frames)[0], 0.3)
+
+    def test_projector_axes(self):
+        """The directions a projector draws as +x and +y, whatever its scale and shift."""
+        plane = np.array([[0.0, 0.6, 0.8], [1.0, 0.0, 0.0]])
+
+        def projector(x):
+            return 3.0 * geo.rot(0.4) @ (plane @ x) + [2.0, -1.0]
+
+        np.testing.assert_allclose(
+            projector_axes(projector), geo.rot(0.4) @ plane, atol=1e-9
+        )
 
     def test_neighbours_kept(self):
         """A flat layout keeps every neighbour; a scrambled one does not."""
@@ -439,6 +470,9 @@ class TestLayout3dCommand(unittest.TestCase):
         self.assertIn(b">acc<", svgs[0])
         self.assertEqual(len(layout["nucleotides"]), 76)
         self.assertEqual(layout["metrics"]["coaxial_in_line"], 1.0)
+        self.assertEqual(sorted(layout["view"]), ["right", "up"])
+        for axis in layout["view"].values():
+            self.assertAlmostEqual(math.hypot(*axis), 1.0, places=4)
 
 
 class TestLayout3dViewer(unittest.TestCase):
@@ -563,6 +597,64 @@ class TestLayout3dViewer(unittest.TestCase):
             )
         )
 
+    def test_view_reaches_the_viewer(self):
+        """The view of the layout is handed to the viewer with the coordinates."""
+        keys = [("A", q + 1, "") for q in range(6)]
+        layout = self.strand(6)
+        variant = viewer_layouts.layout3d_variant(layout, keys)
+        self.assertIsNone(variant["_layout"]["view"])
+        layout["view"] = {"right": [1.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0]}
+        variant = viewer_layouts.layout3d_variant(layout, keys)
+        self.assertEqual(variant["_layout"]["view"], layout["view"])
+
+        # shown = model @ rotation: a quarter turn that takes x to y
+        quarter = [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
+        turned = viewer_layouts.turn_view(layout, quarter)
+        self.assertEqual(turned["view"]["right"], [0.0, 1.0, 0.0])
+        self.assertEqual(turned["view"]["up"], [0.0, 0.0, 1.0])
+        self.assertEqual(turned["nucleotides"], layout["nucleotides"])
+        self.assertIs(viewer_layouts.turn_view(layout, None), layout)
+        self.assertIsNone(viewer_layouts.turn_view(None, quarter))
+        self.assertNotIn("view", viewer_layouts.turn_view(self.strand(2), quarter))
+
+    def test_view_turns_with_a_superposed_model(self):
+        """A view in a model's own frame, turned as the model is onto the reference."""
+        angle = math.radians(70)
+        spin = np.array(
+            [
+                [math.cos(angle), math.sin(angle), 0.0],
+                [-math.sin(angle), math.cos(angle), 0.0],
+                [0.0, 0.0, 1.0],
+            ]
+        ) @ np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
+        index = [("A", number) for number in range(1, 77)]
+        with tempfile.TemporaryDirectory() as tmp:
+            ref, model = Path(tmp) / "ref.cif", Path(tmp) / "model.cif"
+            ref.write_bytes(gzip.decompress((EXAMPLES / "1EHZ.cif.gz").read_bytes()))
+            moved = gemmi.read_structure(str(ref))
+            moved.setup_entities()
+            for atom in (a for c in moved[0] for r in c for a in r):
+                atom.pos = gemmi.Position(
+                    *(np.array(atom.pos.tolist()) @ spin + [30.0, -12.0, 55.0])
+                )
+            moved.make_mmcif_document().write_file(str(model))
+            rmsd, used, rotation = multichain.superpose_model_onto_reference(
+                str(ref),
+                str(model),
+                index,
+                index,
+                str(Path(tmp) / "aligned.cif"),
+                quiet=True,
+            )
+        self.assertLess(rmsd, 0.01)
+        self.assertEqual(used, 62)  # the modified nucleotides are left out
+        # model = reference @ spin, so a direction of the model file is that
+        # direction @ spin.T where the model is shown: here its x and z axes.
+        own = {"view": {"right": [1.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0]}}
+        shown = viewer_layouts.turn_view(own, rotation)["view"]
+        np.testing.assert_allclose(shown["right"], spin.T[0], atol=1e-3)
+        np.testing.assert_allclose(shown["up"], spin.T[2], atol=1e-3)
+
     def test_variant_file_follows_the_layout(self):
         """The coordinates file is written, and removed when there is no layout."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -672,6 +764,24 @@ class TestLayout3dRegression(unittest.TestCase):
             base["coaxial_joined"],
             "3D coaxial stacks no longer joined in one ladder",
         )
+        if m["symmetry"]:  # a ring of tiles is not one view of the structure
+            self.assertIsNone(result.view)
+            return
+        # Seen along the view, the C1' atoms lie as they are drawn: not turned
+        # in the plane, and not as a mirror image.
+        placed = [r for r in result.model.mol.res if r.idx in result.pos]
+        seen = np.array([r.c1 for r in placed]) @ result.view.T
+        drawn = np.array([result.pos[r.idx] for r in placed])
+        cross = (seen - seen.mean(0)).T @ (drawn - drawn.mean(0))
+        proper = complex(cross[0, 0] + cross[1, 1], cross[0, 1] - cross[1, 0])
+        mirrored = complex(cross[0, 0] - cross[1, 1], cross[0, 1] + cross[1, 0])
+        np.testing.assert_allclose(result.view @ result.view.T, np.eye(2), atol=1e-9)
+        self.assertLess(
+            abs(math.degrees(math.atan2(proper.imag, proper.real))),
+            VIEW_TURN_SLACK,
+            "the view is turned against the drawing",
+        )
+        self.assertGreater(abs(proper), abs(mirrored), "the view is from the back")
 
     def test_trna(self):
         """tRNA-Phe (1EHZ)."""

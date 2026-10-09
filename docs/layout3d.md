@@ -64,7 +64,7 @@ loads only what it needs (see [Development](#development)).
 |---|---|
 | `PREFIX.svg` | The diagram. |
 | `PREFIX.thumb.svg` | Letter-free thumbnail: backbone, coloured rungs, connectors. |
-| `PREFIX.json` | Nucleotide coordinates (one unit is one backbone step, y up), connectors, helices and the metrics below. |
+| `PREFIX.json` | Nucleotide coordinates (one unit is one backbone step, y up), connectors, helices, the metrics and the view below. |
 | `fr3d/`, `downloads/` | The FR3D annotation and the downloaded mmCIF, when they were made by the command. |
 
 The SVG is byte-for-byte reproducible for the same input and environment.
@@ -150,6 +150,21 @@ python3 -m utils.layout3d.evaluate tests/examples/layout3d --seeds 5 --compare b
 
 A set is a folder with a `manifest.tsv` and, per entry, the gzipped mmCIF and
 FR3D annotation files, like `tests/examples/layout3d/`.
+
+## View
+
+`view` in `PREFIX.json` is the one view of the 3D structure that the drawing
+is closest to: `right` and `up` are the unit vectors, in the coordinates of
+the structure file, that the diagram draws as +x and +y. It is the
+projection of the faithfulness metrics; with fewer than three helices, too
+few to fit one, it is the plane the layout was built in. A mirrored drawing
+needs no flag: it is the structure seen from the other side. `view` is
+`null` when no single view stands behind the drawing: a ring of tiles, or a
+structure without helices.
+
+Looking at the structure from `right` x `up`, with `up` up, shows it the way
+it is drawn. The [interactive viewers](./pdb-2d-3d-viewer.md#alternative-2d-layouts)
+turn their 3D panel this way when the layout is selected.
 
 ## Development
 

@@ -1316,7 +1316,7 @@ def superpose_model_onto_reference(
     atom_names: Tuple[str, ...] = ("C1'", "P"),
     min_atoms: int = 3,
     quiet: bool = False,
-) -> Optional[Tuple[float, int]]:
+) -> Optional[Tuple[float, int, Any]]:
     """Rigid-superpose the model onto the reference and write the aligned model.
 
     ``ref_index[i]`` / ``model_index[i]`` give ``(chain, auth)`` for label
@@ -1326,7 +1326,8 @@ def superpose_model_onto_reference(
     The resulting rotation+translation is applied to **every** model atom and the
     structure is written to ``out_path``.
 
-    Returns ``(rmsd, n_atoms_used)``, or ``None`` if fewer than ``min_atoms``
+    Returns ``(rmsd, n_atoms_used, rotation)``, with ``aligned = model @
+    rotation + shift`` for row vectors, or ``None`` if fewer than ``min_atoms``
     correspondences exist (caller should load the model unaligned instead).
     """
     # pylint: disable=import-outside-toplevel
@@ -1374,7 +1375,7 @@ def superpose_model_onto_reference(
             f"[multichain] superposed model onto reference: {len(fixed)} atoms, "
             f"RMSD {rms:.2f} Å -> {Path(out_path).name}"
         )
-    return rms, len(fixed)
+    return rms, len(fixed), rot
 
 
 def write_structure_chains(

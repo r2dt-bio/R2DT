@@ -539,6 +539,51 @@
     setInterval(apply, 1000);
   }
 
+  // Turn the 3D camera to the view a 2D layout was drawn in. `view` holds the
+  // unit vectors, in the coordinates of the structure, that the layout draws
+  // as +x (`right`) and +y (`up`) -- see utils/layout3d -- so that, looking at
+  // the two panels side by side, what is left/right/up in 2D is left/right/up
+  // in 3D. A mirrored layout needs no special case: it is the view from the
+  // other side.
+  // With a duration the camera turns where it is, keeping what it looks at
+  // and how close. Without one (a page that is loading) it frames the whole
+  // structure: Mol* may still be on its way there, and a view set against a
+  // half-way target would come out a little off.
+  // Set directly on the camera, not through a camera-reset request: a reset
+  // keeps the direction the camera has, a later request would drop ours.
+  const VIEW_TURN_MS = 600;
+
+  function isAxis(v) {
+    return Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  }
+
+  function orientMolstarTo(molstar, view, durationMs) {
+    const canvas3d = molstar && molstar.plugin && molstar.plugin.canvas3d;
+    if (!canvas3d || !view || !isAxis(view.right) || !isAxis(view.up)) return false;
+    try {
+      const [rx, ry, rz] = view.right;
+      const [ux, uy, uz] = view.up;
+      // From the structure towards the viewer: right x up.
+      const toward = [ry * uz - rz * uy, rz * ux - rx * uz, rx * uy - ry * ux];
+      const camera = canvas3d.camera;
+      const sphere = canvas3d.boundingSphereVisible;
+      const { position, target } = !durationMs && sphere && sphere.radius > 0
+        ? camera.getFocus(sphere.center, sphere.radius)
+        : camera.getSnapshot();
+      const distance = Math.hypot(
+        position[0] - target[0], position[1] - target[1], position[2] - target[2]
+      );
+      camera.setState({
+        target: [target[0], target[1], target[2]],
+        position: toward.map((t, k) => target[k] + t * distance),
+        up: [ux, uy, uz],
+      }, durationMs || 0);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function createMolstarSelector(molstar, labelToAuth, chainId, labelToChain) {
     return async function selectInMolstar(labels) {
       if (!molstar) return;
@@ -4046,6 +4091,12 @@
         handles: null,
       };
       await initViewer(ctx);
+      // A layout drawn from one view of the 3D structure shows the 3D that way.
+      orientMolstarTo(
+        ctx.handles && ctx.handles.molstar,
+        apiData._layout && apiData._layout.view,
+        kept ? VIEW_TURN_MS : 0
+      );
     }
 
     let pending = Promise.resolve();
@@ -4294,6 +4345,14 @@
 
     let rebuildIdxByPdb = null;
 
+    // The shared 3D pane, once it is up. It is turned to the view panel i's
+    // layout was drawn in, when that layout has one (see orientMolstarTo).
+    let sharedMolstar = null;
+    function orientToPanel(i, durationMs) {
+      const api = panelCtxs[i] && panelCtxs[i].apiData;
+      return orientMolstarTo(sharedMolstar, api && api._layout && api._layout.view, durationMs);
+    }
+
     // Switch panel i to another layout. Panels that follow it ("same as
     // reference") are redrawn with it.
     let pendingSwitch = Promise.resolve();
@@ -4315,6 +4374,7 @@
             await mountPanel2d(k);
           }
         }
+        orientToPanel(i, VIEW_TURN_MS);
       }).catch((err) => {
         console.error('R2DTViewer: layout switch failed', err);
         panelLayoutId[i] = previous;
@@ -4486,6 +4546,10 @@
     }
 
     if (overlays.length) addStructureToggles(panel3d, molstar, toggleEntries);
+    // Start on the view of a 3D-informed layout: the linked panel's, or else
+    // that of the first panel showing one.
+    sharedMolstar = molstar;
+    [linkIndex, ...panels.keys()].some((i) => orientToPanel(i, 0));
     // Loading a second structure via visual.update re-shows Mol*'s side controls
     // panel (the init-time hideControls no longer applies). It can't be hidden via
     // the layout state post-init (setProps doesn't re-render the embedded root), so

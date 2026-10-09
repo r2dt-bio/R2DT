@@ -372,6 +372,7 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
     overlays = []
     superpose_rmsd = None
     superpose_n = None
+    model_turn = None  # rotation that took the model onto the reference
     if model_file and not model_is_simulated:
         # ref_index walks score_offsets (not 0..n-1) so a widened result still
         # only superposes on the chains the model actually corresponds to.
@@ -405,7 +406,7 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
             # Too few correspondences to fit — show the model in its own frame.
             shutil.copyfile(str(model_cif), str(aligned_path))
         else:
-            superpose_rmsd, superpose_n = sp
+            superpose_rmsd, superpose_n, model_turn = sp
         # The model has its own author numbering, so the 3D selection needs a
         # label→(auth, chain) map built from the model (not the reference).
         # Keyed by both shared-layout labels (score_offsets[i]+1) and own-layout
@@ -573,16 +574,18 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
             (own_dir / "lbn.json").write_text(json.dumps(own_lbn))
             (own_dir / "bp-compare.json").write_text(json.dumps(ref_keys_own))
             if layout3d:
+                own_3d = viewer_layouts.run_layout3d(
+                    model_cif,
+                    model_result.basepair_file,
+                    output_path / "model_layout3d",
+                    _safe_id(model_id),
+                    chains=model_result.order,
+                    n_nt=len(model_result.sequence),
+                    quiet=quiet,
+                )
+                # Laid out from the model file, shown superposed on the reference.
                 own_variant = viewer_layouts.layout3d_variant(
-                    viewer_layouts.run_layout3d(
-                        model_cif,
-                        model_result.basepair_file,
-                        output_path / "model_layout3d",
-                        _safe_id(model_id),
-                        chains=model_result.order,
-                        n_nt=len(model_result.sequence),
-                        quiet=quiet,
-                    ),
+                    viewer_layouts.turn_view(own_3d, model_turn),
                     [viewer_layouts.unit_key(u) for u in model_result.unit_ids],
                     model_result.chain_of,
                 )

@@ -60,8 +60,15 @@ def write_thumbnail(model: Model, pos: dict, arrows: list, out) -> None:
         handle.write("\n".join(parts))
 
 
-def layout_dict(model: Model, pos: dict, arrows: list, metrics: dict) -> dict:
-    """Nucleotide coordinates (drawing units, y up), connectors, helices and metrics."""
+def layout_dict(
+    model: Model, pos: dict, arrows: list, metrics: dict, view=None
+) -> dict:
+    """Nucleotide coordinates (drawing units, y up), connectors, helices and metrics.
+
+    ``view`` is the one view of the 3D structure the drawing is closest to:
+    the unit vectors, in the coordinates of the structure, drawn as +x
+    (``right``) and +y (``up``).  None when no single view fits the drawing.
+    """
     mol = model.mol
     placed = [r for r in mol.res if r.idx in pos]
     index = {r.idx: q for q, r in enumerate(placed)}
@@ -95,12 +102,18 @@ def layout_dict(model: Model, pos: dict, arrows: list, metrics: dict) -> dict:
             for sid, _ in k.items
         ],
         "metrics": metrics,
+        "view": (
+            None
+            if view is None
+            else {
+                "right": [round(float(v), 5) for v in view[0]],
+                "up": [round(float(v), 5) for v in view[1]],
+            }
+        ),
     }
 
 
-def write_layout_json(
-    model: Model, pos: dict, arrows: list, out, metrics: dict
-) -> None:
-    """Write :func:`layout_dict` as JSON."""
+def write_layout_json(layout: dict, out) -> None:
+    """Write a :func:`layout_dict` as JSON."""
     with open(out, "w") as handle:
-        json.dump(layout_dict(model, pos, arrows, metrics), handle)
+        json.dump(layout, handle)

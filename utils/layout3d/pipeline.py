@@ -8,7 +8,7 @@ from typing import Callable
 import numpy as np
 
 from utils.layout3d.drawing import Drawing
-from utils.layout3d.export import write_layout_json, write_thumbnail
+from utils.layout3d.export import layout_dict, write_layout_json, write_thumbnail
 from utils.layout3d.helices import (
     Stem,
     build_stacks,
@@ -45,7 +45,7 @@ class LayoutOptions:
 
 
 @dataclass
-class LayoutResult:
+class LayoutResult:  # pylint: disable=too-many-instance-attributes
     """A finished layout: the model, the drawing and its metrics."""
 
     model: Model
@@ -57,6 +57,7 @@ class LayoutResult:
     projector: Callable | None = (
         None  # 3D point -> drawing coordinates, as first projected
     )
+    view: np.ndarray | None = None  # (2, 3): the 3D directions drawn as +x and +y
 
 
 def name_helices(mol: Structure, helices: list[Stem], sym: Symmetry | None, names=None):
@@ -148,8 +149,20 @@ def layout_structure(mol: Structure, options: LayoutOptions) -> LayoutResult:
         "connectors": len(arrows),
         "crossings": int(drawn_crossings(model, pos, arrows)),
     }
-    metrics.update(faithfulness(model, pos))
-    return LayoutResult(model, helices, dr, pos, arrows, metrics, projector)
+    faithful, view = faithfulness(model, pos)
+    metrics.update(faithful)
+    if tiled or not model.stacks:  # no single projection behind the drawing
+        view = None
+    elif view is None:  # too few helices to fit one: the view it was built in
+        view = projector_axes(projector)
+    return LayoutResult(model, helices, dr, pos, arrows, metrics, projector, view)
+
+
+def projector_axes(projector: Callable) -> np.ndarray:
+    """(2, 3) unit vectors: the 3D directions a projector draws as +x and +y."""
+    origin = projector(np.zeros(3))
+    axes = np.array([projector(axis) - origin for axis in np.eye(3)]).T
+    return axes / np.linalg.norm(axes, axis=1)[:, None]
 
 
 def write_outputs(result: LayoutResult, svg=None, thumb=None, json_path=None, title=""):
@@ -160,7 +173,8 @@ def write_outputs(result: LayoutResult, svg=None, thumb=None, json_path=None, ti
     if thumb:
         write_thumbnail(model, pos, arrows, thumb)
     if json_path:
-        write_layout_json(model, pos, arrows, json_path, result.metrics)
+        layout = layout_dict(model, pos, arrows, result.metrics, result.view)
+        write_layout_json(layout, json_path)
 
 
 def summary(result: LayoutResult, title: str) -> list[str]:
