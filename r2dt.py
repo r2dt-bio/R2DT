@@ -2581,6 +2581,11 @@ def generate_template(json_file, quiet):
         "layout3d/; viewers offer it as an alternative 2D layout (default: on)."
     ),
 )
+@click.option(
+    "--polymer-context",
+    is_flag=True,
+    help="Show reference protein and DNA in compare 3D without scoring them.",
+)
 @click.option("--quiet", "-q", is_flag=True, default=False)
 @click.pass_context
 # pylint: disable=too-many-arguments,too-many-branches,too-many-statements,too-many-locals
@@ -2603,6 +2608,7 @@ def pdb(
     model_file,
     model_chains,
     layout3d,
+    polymer_context,
     quiet,
 ):
     """
@@ -2717,6 +2723,7 @@ def pdb(
             model_file=model_file,
             model_chains=model_chains,
             layout3d=layout3d,
+            polymer_context=polymer_context,
             quiet=quiet,
         )
         return None

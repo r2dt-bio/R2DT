@@ -40,6 +40,7 @@ def run_multichain_pdb(  # pylint: disable=too-many-arguments,too-many-positiona
     model_chains=None,
     _skip_partition=False,
     layout3d=True,
+    polymer_context=False,
 ):
     """Build a single combined 2D diagram from multiple RNA chains.
 
@@ -91,7 +92,7 @@ def run_multichain_pdb(  # pylint: disable=too-many-arguments,too-many-positiona
         if components:
             requested = set(chain_list)
             default_component = next(
-                (c for c in components if requested & set(c)), None
+                (c for c in components if requested <= set(c)), None
             )
             if default_component:
                 if set(default_component) != requested:
@@ -240,6 +241,7 @@ def run_multichain_pdb(  # pylint: disable=too-many-arguments,too-many-positiona
                 rnapuzzler_flag=rnapuzzler_flag,
                 layout3d=layout3d,
                 ref_layout3d=ref_layout3d,
+                polymer_context=polymer_context,
             )
     elif not quiet:
         rprint("[yellow]Diagram generation completed. Check output folder.[/yellow]")

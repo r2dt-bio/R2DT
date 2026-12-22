@@ -1378,6 +1378,26 @@ def superpose_model_onto_reference(
     return rms, len(fixed), rot
 
 
+def non_rna_polymer_chains(src_path: str, excluded: List[str]) -> List[str]:
+    """Find protein or DNA author chains for an unscored context overlay."""
+    from Bio.PDB import Polypeptide  # pylint: disable=import-outside-toplevel
+
+    return [
+        chain.id
+        for chain in next(iter(_load_structure(src_path)))
+        if chain.id not in excluded
+        and any(
+            Polypeptide.is_aa(residue)
+            or (
+                Polypeptide.is_nucleic(residue)
+                and residue.resname.strip().startswith("D")
+            )
+            for residue in chain
+            if residue.id[0] == " "
+        )
+    ]
+
+
 def write_structure_chains(
     src_path: str,
     chains: List[str],

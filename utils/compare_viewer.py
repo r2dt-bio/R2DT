@@ -177,6 +177,7 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
     rnapuzzler_flag=False,
     layout3d=True,
     ref_layout3d=None,
+    polymer_context=False,
 ):
     """Assemble the interactive 3-panel compare page.
 
@@ -664,10 +665,30 @@ def emit_compare_viewer(  # pylint: disable=too-many-arguments,too-many-position
         "structureUrl": structure_name,
         "structureFormat": actual_format,
     }
+    if polymer_context:
+        context_chains = multichain.non_rna_polymer_chains(
+            str(source_structure_path), display_ids
+        )
+        context_name = "unscored-context.cif"
+        if context_chains and multichain.write_structure_chains(
+            str(source_structure_path),
+            context_chains,
+            str(viewer_dir / context_name),
+            quiet=quiet,
+        ):
+            overlays.append(
+                {
+                    "structureId": f"{structure_id}-context",
+                    "title": "Reference protein/DNA (unscored)",
+                    "structureUrl": context_name,
+                    "structureFormat": "cif",
+                    "baseColor": {"r": 145, "g": 151, "b": 163},
+                    "labelToAuth": {},
+                    "labelToChain": {},
+                }
+            )
     if overlays:
-        # Experimental structure: RNA green (CASP16 scheme). These are RNA targets,
-        # so a single RNA colour is used; DNA/ligand/protein colours are defined
-        # above for when mixed-molecule targets get per-component colouring.
+        # Experimental RNA stays green; optional polymer context is separate.
         molstar["baseColor"] = _CASP_RNA_GREEN
         molstar["overlays"] = overlays
         # Optional panel baseColor is structure-identity chrome only (3D /

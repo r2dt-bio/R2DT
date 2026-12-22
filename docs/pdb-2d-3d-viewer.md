@@ -146,6 +146,8 @@ The shared 3D panel turns to the view of a 3D-informed layout when a panel is sw
 
 As with the single-structure viewer, every file is fetched via a relative URL — `index.html` itself carries no structural data, so hosting a compare page is the same "upload the folder" deal as [Embedding on your own site](#embedding-on-your-own-site), just with `ref/`/`model/` added alongside the structure files.
 
+For RNA–protein or RNA–DNA targets, use `--polymer-context` to show the experimental protein and DNA as a separate, toggleable Mol* overlay. The paired RNA chains still determine the diagrams, superposition, and local comparison scores.
+
 ## Running via Docker
 
 `pdb_2d_3d` is not in a released image yet, so use the development build that has the code baked in (`rnacentral/r2dt:develop`; switch to `rnacentral/r2dt:latest` once a release includes it). Mount an output directory to get the results back on your host:
