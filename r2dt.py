@@ -1270,18 +1270,19 @@ def _templatefree_auto(fasta_input, output_folder, quiet):
             rnartist_obj.run(rerun=True)
 
             rnartist_template = rnartist_folder_work / "rnartist-template.xml"
-            scale_coordinates(rnartist_template, scaling_factor=3)
+            if rnartist_template.is_file():
+                scale_coordinates(rnartist_template, scaling_factor=3)
 
-            cmd = f"""
-            traveler \
-                --verbose \
-                --target-structure {fasta_input} \
-                --template-structure --file-format traveler \
-                    {rnartist_folder_work}/rnartist-template.xml {fasta_input} \
-                --all {rnartist_folder_work}/{seq_id}
-            """
-            runner.run(cmd)
-            organise_results(rnartist_folder_work, rnartist_output)
+                cmd = f"""
+                traveler \
+                    --verbose \
+                    --target-structure {fasta_input} \
+                    --template-structure --file-format traveler \
+                        {rnartist_template} {fasta_input} \
+                    --all {rnartist_folder_work}/{seq_id}
+                """
+                runner.run(cmd)
+                organise_results(rnartist_folder_work, rnartist_output)
 
             rnartist_svg = rnartist_output / "results" / "svg" / f"{seq_id}.colored.svg"
             if rnartist_svg.exists():
