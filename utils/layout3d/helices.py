@@ -388,6 +388,43 @@ def hairpin_loop(mol: Structure, st: Stem, in_helix: set[int]) -> list[int] | No
     return inner
 
 
+def _hairpin_host(mol: Structure, strand: list[int], hosts: list[Stem], kept: set):
+    """Stem whose hairpin loop holds the whole strand, or None.
+
+    Apart from the strand, the loop may hold nucleotides of short helices but
+    none of the ``kept`` (longer) helices.
+    """
+    lo, hi = min(strand), max(strand)
+    for st in hosts:
+        i, j = st.bps[-1]
+        if not i < lo <= hi < j or not mol.seq_gap(i, j):
+            continue
+        if all(x not in kept for x in range(i + 1, j)):
+            return st.sid
+    return None
+
+
+def kissing_duplexes(mol: Structure, helices: list[Stem], max_bp: int) -> set[int]:
+    """Ids of helices of at most ``max_bp`` pairs that join two hairpin loops.
+
+    Curated diagrams keep both loops of a loop-loop kiss round and draw the
+    kissing pairs as lines between them, so such a helix is not made a ladder.
+    """
+    kept = {x for st in helices if len(st.bps) > max_bp for bp in st.bps for x in bp}
+    found = set()
+    for st in helices:
+        if len(st.bps) > max_bp:
+            continue
+        hosts = [h for h in helices if h is not st]
+        ends = [
+            _hairpin_host(mol, [bp[side] for bp in st.bps], hosts, kept)
+            for side in (0, 1)
+        ]
+        if None not in ends and ends[0] != ends[1]:
+            found.add(st.sid)
+    return found
+
+
 def loop_radius(count: int) -> float:
     """Radius of the circle through a closing pair and ``count`` loop nts at unit spacing."""
     lo, hi = max(0.51, PAIR_WIDTH / 2 + 1e-6), 200.0

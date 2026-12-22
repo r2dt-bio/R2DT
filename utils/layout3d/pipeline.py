@@ -7,6 +7,7 @@ from typing import Callable
 
 import numpy as np
 
+from utils.layout3d.constants import KISS_MAX_BP
 from utils.layout3d.drawing import Drawing
 from utils.layout3d.export import layout_dict, write_layout_json, write_thumbnail
 from utils.layout3d.helices import (
@@ -14,6 +15,7 @@ from utils.layout3d.helices import (
     build_stacks,
     find_coaxial,
     find_stems,
+    kissing_duplexes,
     layout_stack_local,
     stem_geometry,
 )
@@ -105,6 +107,8 @@ def build_model(mol: Structure, options: LayoutOptions) -> tuple[Model, list[Ste
     for st in stems:
         stem_geometry(mol, st)
     helices = [st for st in stems if len(st.bps) >= 2]
+    kisses = kissing_duplexes(mol, helices, KISS_MAX_BP)  # drawn as pair lines
+    helices = [st for st in helices if st.sid not in kisses]
     in_helix = {x for st in helices for bp in st.bps for x in bp}
     stacks = build_stacks(stems, helices, find_coaxial(mol, helices))
     for k in stacks:

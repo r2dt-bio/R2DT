@@ -1,10 +1,11 @@
 """Where the ladders go: the view, then each stack at its projected position.
 
 Each stack is a rigid ladder placed at the 2D projection of its 3D centre,
-its angle snapped to 45/90 degrees.  The drawing is then scaled up and nudged
-until no two ladders collide, and each ladder is flipped about its own axis
-so that loop chords do not cross.  Cn assemblies are laid out as a ring of
-protomer tiles, each tile in its own best view.
+its angle snapped to 0/90 degrees (45 when upright it would clash).  The
+drawing is then scaled up and nudged until no two ladders collide, and each
+ladder is flipped about its own axis so that loop chords do not cross.  Cn
+assemblies are laid out as a ring of protomer tiles, each tile in its own best
+view, its ladders on the 45-degree grid of the protomer's frame.
 """
 
 from __future__ import annotations
@@ -13,8 +14,15 @@ import math
 
 import numpy as np
 
-from utils.layout3d.constants import UNIT_PER_A
-from utils.layout3d.geometry import SegmentIndex, hull_edges, near_body_pairs, rot, snap
+from utils.layout3d.constants import DIAGONAL_CLASH, UNIT_PER_A
+from utils.layout3d.geometry import (
+    SegmentIndex,
+    hull_edges,
+    near_body_pairs,
+    rot,
+    snap,
+    upright,
+)
 from utils.layout3d.helices import Stack
 from utils.layout3d.model import Model
 from utils.layout3d.symmetry import (
@@ -120,13 +128,55 @@ class _Placer:
                 move[self.stacks[b].kid] -= push
         return worst
 
-    def scale_up(self) -> float:
-        """Uniform scale-up: keeps the projected geometry exactly."""
+    def fit_scale(self) -> float:
+        """Smallest uniform scale (up to 1.8) at which the ladders barely overlap."""
         scale = 1.0
         for s in np.arange(1.0, 1.81, 0.05):
             scale = s
             if self.total_overlap(s) < 0.5:
                 break
+        return scale
+
+    def intrusion(self, k: Stack, scale: float, gap=1.6) -> float:
+        """Summed intrusion (below gap) of ladder k into the others at the given scale."""
+        mine = self.body(k, k.pos * scale)
+        lo, hi = mine.min(0) - gap, mine.max(0) + gap
+        tot = 0.0
+        for other in self.stacks:
+            if other is k:
+                continue
+            pts = self.body(other, other.pos * scale)
+            if np.any(pts.max(0) < lo) or np.any(pts.min(0) > hi):
+                continue
+            dmin = np.min(np.linalg.norm(mine[:, None] - pts[None], axis=2))
+            tot += max(0.0, gap - dmin)
+        return tot
+
+    def keep_diagonals(self, diagonal: dict):
+        """Turn upright ladders back to 45 degrees where upright they would clash.
+
+        ``diagonal`` maps the id of each clearly diagonal stack to its 45-degree
+        angle; those ladders stand upright now.  One keeps its diagonal only if
+        that takes it at least DIAGONAL_CLASH out of the other ladders, at the
+        scale the drawing would be blown up to.  Longest ladders decide first.
+        """
+        if not diagonal:
+            return
+        scale = self.fit_scale()
+        for k in sorted(self.stacks, key=lambda k: -k.length):
+            if k.kid not in diagonal:
+                continue
+            straight = self.intrusion(k, scale)
+            if straight <= DIAGONAL_CLASH:
+                continue
+            theta = k.theta
+            k.theta = diagonal[k.kid]
+            if self.intrusion(k, scale) > straight - DIAGONAL_CLASH:
+                k.theta = theta
+
+    def scale_up(self) -> float:
+        """Uniform scale-up: keeps the projected geometry exactly."""
+        scale = self.fit_scale()
         for k in self.stacks:
             k.pos = k.pos * scale
             k.proj_center = k.proj_center * scale
@@ -285,6 +335,7 @@ def place(model: Model, stacks: list[Stack], view, sym: Symmetry | None):
         k.theta = math.atan2(a2[1], a2[0])
     turn = np.eye(2)
     orbits: dict[tuple, list[Stack]] = {}
+    diagonal = {}  # stack id -> 45-degree angle, for clearly diagonal stacks
     if sym:
         orbits = assign_orbits(model.mol, model.stems, stacks, sym)
         ref = [k for k in stacks if k.owner == 0]
@@ -303,8 +354,12 @@ def place(model: Model, stacks: list[Stack], view, sym: Symmetry | None):
             d = turn @ np.array([math.cos(k.theta), math.sin(k.theta)])
             k.theta = math.atan2(d[1], d[0])
             k.proj_center, k.proj_theta = k.pos.copy(), k.theta
-            k.theta = snap(k.theta)
+            grid = snap(k.theta)
+            k.theta = upright(k.theta)
+            if abs(math.remainder(grid, math.pi / 2)) > 1e-6:
+                diagonal[k.kid] = grid
     placer = _Placer(model, stacks, sym, orbits)
+    placer.keep_diagonals(diagonal)
     placer.symmetrise()
     scale = placer.scale_up()
     placer.nudge()

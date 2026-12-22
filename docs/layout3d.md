@@ -91,7 +91,9 @@ The SVG is byte-for-byte reproducible for the same input and environment.
 
 1. **Annotate.** FR3D base pairs and base stacking (or an RNApolis JSON).
 2. **Helices.** Canonical stems, extended through non-canonical pairs flanked
-   by a canonical run of at least two pairs.
+   by a canonical run of at least two pairs. A duplex of up to three pairs
+   that joins two hairpin loops (a loop-loop kiss) is not a helix: both loops
+   stay round and its pairs are drawn as lines between them.
 3. **Coaxial stacks.** Helix ends are joined by ranked evidence: their
    terminal pairs stack directly, across one junction base, or through a
    column of two or three stacked junction nucleotides (P6 on P4 in the
@@ -103,8 +105,11 @@ The SVG is byte-for-byte reproducible for the same input and environment.
 4. **View.** The plane that keeps helix axes in the plane and helices spread
    out. Cn/Dn assemblies of identical chains: one protomer in its own best
    view, copies placed by a 2D rotation.
-5. **Place.** Each stack is a rigid ladder at its projected position, angle
-   snapped to 45/90 degrees, then separated from its neighbours.
+5. **Place.** Each stack is a rigid ladder at its projected position, stood
+   upright (0 or 90 degrees) unless it is clearly diagonal and upright would
+   push it into another ladder, then it keeps 45 degrees; then separated from
+   its neighbours. Ladders of a Cn/Dn ring stay on the 45-degree grid of
+   their protomer's frame.
 6. **Strands.** Route, relax (ladders move only through spacing pushes and
    loop inflation), repair, and the final guarantee pass.
 

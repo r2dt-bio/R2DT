@@ -40,6 +40,11 @@ def snap(angle: float) -> float:
     return best
 
 
+def upright(angle: float) -> float:
+    """Nearest multiple of 90 deg."""
+    return round(angle / (math.pi / 2)) * (math.pi / 2)
+
+
 def unit(vec: np.ndarray) -> np.ndarray:
     """``vec`` scaled to length 1 (a zero vector stays zero)."""
     norm = float(np.linalg.norm(vec))

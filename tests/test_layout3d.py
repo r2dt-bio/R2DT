@@ -35,7 +35,9 @@ from utils.layout3d.constants import PAIR_WIDTH, SPACING_FLOOR
 from utils.layout3d.evaluate import options as entry_options
 from utils.layout3d.evaluate import read_manifest
 from utils.layout3d.helices import (
+    Stem,
     column_vetoes,
+    kissing_duplexes,
     loop_radius,
     stacking_graph,
     stacking_path,
@@ -129,7 +131,7 @@ class TestLayout3dGeometry(unittest.TestCase):
     """Rotations, the angle grid, arcs and crossing tests."""
 
     def test_rotation_and_angle_grid(self):
-        """rot turns counter-clockwise; snap prefers 90-degree steps."""
+        """rot turns counter-clockwise; snap prefers 90-degree steps, upright takes only those."""
         np.testing.assert_allclose(
             geo.rot(math.pi / 2) @ [1.0, 0.0], [0.0, 1.0], atol=1e-12
         )
@@ -137,6 +139,9 @@ class TestLayout3dGeometry(unittest.TestCase):
         self.assertAlmostEqual(geo.snap(math.radians(35)), math.pi / 4)
         self.assertAlmostEqual(geo.snap(math.radians(100)), math.pi / 2)
         self.assertAlmostEqual(geo.snap(math.radians(-170)), math.pi)
+        self.assertEqual(geo.upright(math.radians(40)), 0.0)
+        self.assertAlmostEqual(geo.upright(math.radians(50)), math.pi / 2)
+        self.assertAlmostEqual(abs(geo.upright(math.radians(-170))), math.pi)
 
     def test_arc_has_length_and_side(self):
         """An arc joins its ends, has the requested length and bulges to the given side."""
@@ -299,6 +304,17 @@ class TestLayout3dAnnotation(unittest.TestCase):
 
 class TestLayout3dStacking(unittest.TestCase):
     """Base stacking and coaxial stacks of helices."""
+
+    def test_short_loop_loop_kiss_is_not_a_helix(self):
+        """A short duplex joining two hairpin loops is a kiss; a hairpin in one loop is not."""
+        mol = SimpleNamespace(res=[SimpleNamespace(chain="A")] * 40)
+        mol.seq_gap = lambda a, b: b - a - 1 if b > a else None
+        hairpins = [Stem(0, [(0, 15), (1, 14), (2, 13)]), Stem(1, [(20, 35), (21, 34)])]
+        kiss = Stem(2, [(6, 28), (7, 27)])
+        self.assertEqual(kissing_duplexes(mol, hairpins + [kiss], 3), {2})
+        self.assertEqual(kissing_duplexes(mol, hairpins + [kiss], 1), set())
+        inner = Stem(3, [(4, 11), (5, 10)])
+        self.assertEqual(kissing_duplexes(mol, hairpins + [inner], 3), set())
 
     def test_geometric_stacking(self):
         """Parallel rings 3.4 A apart stack; perpendicular or offset ones do not."""
