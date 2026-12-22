@@ -106,15 +106,33 @@ layout3d-venv venv=".venv-layout3d":
 build base_version="" tag=default_tag:
     #!/usr/bin/env bash
     set -euxo pipefail
-    [[ "{{base_version}}" == "" ]] && build_arg="" || build_arg="--build-arg BASE_IMAGE_VERSION={{base_version}}"
-    docker buildx build --builder default --load {{ platform_arg }} $build_arg -t {{ image }}:{{tag}}  .
+    base="{{base_version}}"
+    tag="{{tag}}"
+    if [[ "$base" == tag=* ]]; then
+        tag="${base#tag=}"
+        base=""
+    fi
+    build_args=(--load {{ platform_arg }})
+    if [[ -n "$base" ]]; then
+        build_args+=(--build-arg "BASE_IMAGE_VERSION=$base")
+    fi
+    revision=$(git rev-parse HEAD)
+    dirty=false
+    if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+        dirty=true
+    fi
+    # The docker-driver builder of the active context (named after it), never
+    # a docker-container builder that happens to be selected.
+    docker buildx build --builder "$(docker context show)" "${build_args[@]}" \
+        --label "org.opencontainers.image.revision=$revision" \
+        --label "org.r2dt.worktree.dirty=$dirty" -t "{{image}}:$tag" .
 
 # Shortcut to build the R2DT Docker image against custom base image
 tag-build tag: (build tag tag)
 
 # Build base image locally
 bbuild:
-    docker buildx build --builder default --load {{ platform_arg }} -t {{ base_image }} base_image
+    docker buildx build --builder "$(docker context show)" --load {{ platform_arg }} -t {{ base_image }} base_image
 
 # Build base and then the r2dt images locally
 full-build: bbuild (tag-build "latest")
