@@ -145,7 +145,7 @@ just workstation-pack
 
 Mode URLs: `/2d`, `/pdb`, `/compare`, `/align`. Advanced form options mirror common CLI flags; see the CLI docs when scripting.
 
-CASP-style catalogs can be seeded with `just workstation-import-casp` when `output/site/casp15` / `casp16` already exist.
+CASP compare viewers can be added to the catalog with `just workstation-import-casp` in the separate r2dt-casp repository, which holds the CASP pipeline.
 
 ### Trust model
 

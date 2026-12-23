@@ -318,19 +318,6 @@ workstation-pack:
     (cd "$stage" && zip -r -X "$out" r2dt-workstation-start)
     echo "Wrote $out"
 
-# Import CASP15/16 compare viewers into the workstation catalog (symlinks).
-# Requires existing output/site/casp15 and output/site/casp16 from the CASP pipeline.
-# Uses docker-style symlink targets so viewers resolve under `just workstation`.
-workstation-import-casp:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    ws="${R2DT_WORKSPACE:-$HOME/.r2dt-workstation}"
-    python3 scripts/workstation_import_casp.py \
-        --workspace "$ws" \
-        --seasons casp15,casp16 \
-        --link-style docker \
-        --force
-
 # Publish the viewer gallery (incl. workstream1/) to Cloudflare Pages
 # (needs wrangler + CLOUDFLARE_API_TOKEN). Deploys all of viewers_dir, so run
 # `just viewers` and/or `just ws1-viewers` first to refresh its contents.
@@ -342,49 +329,6 @@ viewers-deploy:
         exit 1
     fi
     npx wrangler@latest pages deploy {{ viewers_dir }} --project-name {{ cloudflare_project }}
-
-# Fold a season's standalone CASP dashboard (output/casp<season>-deploy/,
-# built by scripts/casp_rank.py -> casp_fetch.py -> casp_batch.py ->
-# casp_dashboard.py) into the single-domain gallery at
-# <viewers_dir>/casp<season>/. A wrangler deploy uploads its target directory
-# as a full replacement snapshot, not a merge -- deploying casp<season>-deploy
-# on its own would wipe out the rest of the gallery, so it has to be folded
-# in as a subpath of viewers_dir first. Always rm -rf + fresh-copies the
-# destination (never merges into whatever was there before), so a stale or
-# partial previous sync can't linger and silently ship. season is "15" or
-# "16". See .ai/casp-cloudflare-deploy.md for the full deploy writeup.
-casp-sync season:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    src="output/casp{{ season }}-deploy"
-    if [[ ! -d "$src" ]]; then
-        echo "!! $src not found -- run the casp_rank/casp_fetch/casp_batch/casp_dashboard pipeline for casp{{ season }} first" >&2
-        exit 1
-    fi
-    # Some older season builds are themselves a full combined-site snapshot
-    # (main gallery + workstream1 + the actual dashboard nested one level
-    # down at casp<season>/) rather than just the dashboard -- copying such a
-    # dir wholesale would nest a second full site copy inside the gallery.
-    # Prefer the nested dashboard-only subfolder when present.
-    if [[ -d "$src/casp{{ season }}" ]]; then
-        src="$src/casp{{ season }}"
-    fi
-    dst="{{ viewers_dir }}/casp{{ season }}"
-    rm -rf "$dst"
-    mkdir -p "$dst"
-    cp -R "$src"/. "$dst"/
-    echo "✓ Synced $src -> $dst"
-
-# Sync a season's CASP dashboard into the gallery (see `casp-sync`), then
-# deploy the whole gallery -- same Cloudflare Pages project/domain as
-# `viewers-deploy`, casp15/casp16 landing as subpaths beside the rest.
-# Nothing outside <viewers_dir>/casp<season>/ is touched by the sync step,
-# but the deploy step still re-uploads all of viewers_dir (that's how Pages
-# deploys work), so anything else you meant to update in the main gallery or
-# workstream1/ should be refreshed (`just viewers` / `just ws1-viewers`)
-# before running this too. season is "15" or "16".
-casp-deploy season: (casp-sync season)
-    just viewers-deploy
 
 # Start a development docs server
 docs:
